@@ -58,3 +58,17 @@ define Device/qcom_rdp433
 	IMAGE/sysupgrade.bin := append-kernel | pad-to 64k | append-rootfs | pad-rootfs | check-size | append-metadata
 endef
 TARGET_DEVICES += qcom_rdp433
+
+define Device/xiaomi_be10000
+	$(call Device/FitImage)
+	$(call Device/UbiFit)
+	DEVICE_VENDOR := Xiaomi
+	DEVICE_MODEL := BE10000
+	DEVICE_DTS_CONFIG := config@al02-c4
+	SOC := ipq9570
+	BLOCKSIZE := 128k
+	PAGESIZE := 2048
+	DEVICE_PACKAGES := kmod-phy-aquantia kmod-sfp \
+		kmod-usb-storage uboot-envtools
+endef
+TARGET_DEVICES += xiaomi_be10000
