@@ -100,6 +100,7 @@ ALLWIFIBOARDS:= \
 	xiaomi_ax3600 \
 	xiaomi_ax6000 \
 	xiaomi_ax9000 \
+	xiaomi_be10000 \
 	yyets_le1 \
 	yuncore_ax830 \
 	yuncore_ax850 \
@@ -140,6 +141,11 @@ define ipq-wifi-install-ath12-one-to
   $(INSTALL_DATA) $(1) $(2)/lib/firmware/ath12k/$(3)/board-2.bin
 endef
 
+define ipq-wifi-install-ath12-qcn9274
+  $(call ipq-wifi-install-ath12-one-to,$(1),$(2),QCN9274/hw2.0)
+  $(if $(filter board-xiaomi_be10000.qcn9274,$(notdir $(1))),$(call ipq-wifi-install-ath12-one-to,$(1),$(2),QCN9274/hw1.0))
+endef
+
 define ipq-wifi-install-one
   $(if $(filter $(suffix $(1)),.QCA4019 .qca4019),\
     $(call ipq-wifi-install-one-to,$(1),$(2),QCA4019/hw1.0),\
@@ -164,7 +170,7 @@ define ipq-wifi-install-one
   $(if $(filter $(suffix $(1)),.QCN9074 .qcn9074),\
     $(call ipq-wifi-install-ath11-one-to,$(1),$(2),QCN9074/hw1.0),\
   $(if $(filter $(suffix $(1)),.QCN9274 .qcn9274),\
-    $(call ipq-wifi-install-ath12-one-to,$(1),$(2),QCN9274/hw2.0),\
+    $(call ipq-wifi-install-ath12-qcn9274,$(1),$(2)),\
     $(error Unrecognized board-file suffix '$(suffix $(1))' for '$(1)')\
   ))))))))))))
 
@@ -289,6 +295,7 @@ $(eval $(call generate-ipq-wifi-package,xiaomi_aiot-ac2350,Xiaomi AIoT AC2350))
 $(eval $(call generate-ipq-wifi-package,xiaomi_ax3600,Xiaomi AX3600))
 $(eval $(call generate-ipq-wifi-package,xiaomi_ax6000,Xiaomi AX6000))
 $(eval $(call generate-ipq-wifi-package,xiaomi_ax9000,Xiaomi AX9000))
+$(eval $(call generate-ipq-wifi-package,xiaomi_be10000,Xiaomi BE10000))
 $(eval $(call generate-ipq-wifi-package,yyets_le1,YYeTs LE1))
 $(eval $(call generate-ipq-wifi-package,yuncore_ax830,Yuncore AX830))
 $(eval $(call generate-ipq-wifi-package,yuncore_ax850,Yuncore AX850))

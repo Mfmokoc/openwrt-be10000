@@ -69,6 +69,6 @@ define Device/xiaomi_be10000
 	BLOCKSIZE := 128k
 	PAGESIZE := 2048
 	DEVICE_PACKAGES := kmod-phy-aquantia kmod-sfp \
-		kmod-usb-storage uboot-envtools
+		kmod-usb-storage uboot-envtools ipq-wifi-xiaomi_be10000
 endef
 TARGET_DEVICES += xiaomi_be10000
