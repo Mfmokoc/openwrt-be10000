@@ -1,0 +1,27 @@
+Subject: backports: avoid legacy socket flag aliases on Linux 6.18
+
+Linux 6.18 provides SOCKWQ_ASYNC_NOSPACE and SOCKWQ_ASYNC_WAITDATA
+as enum constants, which cannot be detected using #ifndef.
+Keep the legacy compatibility aliases disabled on Linux 6.18.
+
+--- a/backport-include/linux/net.h
++++ b/backport-include/linux/net.h
+@@ -2,8 +2,11 @@
+ #define __BACKPORT_LINUX_NET_H
+ #include_next <linux/net.h>
+ #include <linux/static_key.h>
++#include <linux/version.h>
+ 
+ 
++/* Linux 6.18 provides these flags as enum constants. */
++#if LINUX_VERSION_CODE < KERNEL_VERSION(6,18,0)
+ #ifndef SOCKWQ_ASYNC_NOSPACE
+ #define SOCKWQ_ASYNC_NOSPACE   SOCK_ASYNC_NOSPACE
+ #endif
+@@ -11,4 +14,6 @@
+ #define SOCKWQ_ASYNC_WAITDATA   SOCK_ASYNC_WAITDATA
+ #endif
+ 
++#endif /* Linux < 6.18 */
++
+ #endif /* __BACKPORT_LINUX_NET_H */
