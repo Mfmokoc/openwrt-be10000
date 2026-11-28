@@ -1,0 +1,51 @@
+#!/bin/sh
+
+# Xiaomi BE10000 factory calibration extraction.
+# ART offsets adapted from VIKINGYFY/immortalwrt.
+# Read-only access to the factory ART partition.
+
+. /lib/functions/caldata.sh
+
+[ "$(board_name)" = "xiaomi,be10000" ] || exit 0
+
+case "$FIRMWARE" in
+ath12k/QCN9274/hw1.0/cal-pci-0001:01:00.0.bin|\
+ath12k/QCN9274/hw2.0/cal-pci-0001:01:00.0.bin)
+        offset=0x1000
+        ;;
+ath12k/QCN9274/hw1.0/cal-pci-0002:01:00.0.bin|\
+ath12k/QCN9274/hw2.0/cal-pci-0002:01:00.0.bin)
+        offset=0x33000
+        ;;
+ath12k/QCN9274/hw1.0/cal-pci-0003:01:00.0.bin|\
+ath12k/QCN9274/hw2.0/cal-pci-0003:01:00.0.bin)
+        offset=0x65000
+        ;;
+*)
+        exit 0
+        ;;
+esac
+
+target="/lib/firmware/$FIRMWARE"
+
+[ -f "$target" ] &&
+        [ "$(wc -c < "$target")" -eq 184320 ] &&
+        exit 0
+
+mtd="$(find_mtd_chardev '0:art')"
+[ -n "$mtd" ] || caldata_die "ART partition not found"
+
+mkdir -p "$(dirname "$target")" || exit 1
+
+tmp="$(mktemp "${target}.XXXXXX")" || exit 1
+
+trap 'rm -f "$tmp"' EXIT
+
+caldata_dd "$mtd" "$tmp" 0x2d000 "$offset" ||
+        caldata_die "ART extraction failed"
+
+[ "$(wc -c < "$tmp")" -eq 184320 ] ||
+        caldata_die "Invalid calibration data size"
+
+chmod 0644 "$tmp" || exit 1
+mv -f "$tmp" "$target" || exit 1
