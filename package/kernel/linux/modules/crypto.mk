@@ -143,8 +143,8 @@ define KernelPackage/crypto-crc32
   DEPENDS:=+kmod-crypto-hash
   KCONFIG:=CONFIG_CRYPTO_CRC32
   HIDDEN:=1
-  FILES:=$(LINUX_DIR)/crypto/crc32_generic.ko
-  AUTOLOAD:=$(call AutoLoad,04,crc32_generic,1)
+  FILES:=$(LINUX_DIR)/crypto/$(if $(filter 6.18,$(KERNEL_PATCHVER)),crc32-cryptoapi,crc32_generic).ko
+  AUTOLOAD:=$(call AutoLoad,04,$(if $(filter 6.18,$(KERNEL_PATCHVER)),crc32-cryptoapi,crc32_generic),1)
   $(call AddDepends/crypto)
 endef
 
@@ -155,8 +155,8 @@ define KernelPackage/crypto-crc32c
   TITLE:=CRC32c CRC module
   DEPENDS:=+kmod-crypto-hash
   KCONFIG:=CONFIG_CRYPTO_CRC32C
-  FILES:=$(LINUX_DIR)/crypto/crc32c_generic.ko
-  AUTOLOAD:=$(call AutoLoad,04,crc32c_generic,1)
+  FILES:=$(LINUX_DIR)/crypto/$(if $(filter 6.18,$(KERNEL_PATCHVER)),crc32c-cryptoapi,crc32c_generic).ko
+  AUTOLOAD:=$(call AutoLoad,04,$(if $(filter 6.18,$(KERNEL_PATCHVER)),crc32c-cryptoapi,crc32c_generic),1)
   $(call AddDepends/crypto)
 endef
 
