@@ -11,6 +11,9 @@ ipq95xx_setup_interfaces()
 	local board="$1"
 
 	case "$board" in
+	xiaomi,be10000)
+		ucidef_set_interfaces_lan_wan "lan1 lan2 lan3 lan4" "wan"
+		;;
 	8devices,kiwi-dvk)
 		ucidef_set_interfaces_lan_wan "lan1 lan2" "wan"
 		;;
