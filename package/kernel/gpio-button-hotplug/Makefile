@@ -9,7 +9,7 @@ include $(TOPDIR)/rules.mk
 include $(INCLUDE_DIR)/kernel.mk
 
 PKG_NAME:=gpio-button-hotplug
-PKG_RELEASE:=5
+PKG_RELEASE:=8
 PKG_LICENSE:=GPL-2.0
 
 include $(INCLUDE_DIR)/package.mk
@@ -30,6 +30,11 @@ define KernelPackage/gpio-button-hotplug/description
  Instead of generating input events (like in-kernel drivers do) it generates
  uevent-s and broadcasts them. This allows disabling input subsystem which is
  an overkill for OpenWrt simple needs.
+endef
+
+define Build/Prepare
+	$(call Build/Prepare/Default)
+	$(if $(filter 6.18,$(KERNEL_PATCHVER)),$(CP) ./src-6.18/gpio-button-hotplug.c $(PKG_BUILD_DIR)/)
 endef
 
 define Build/Compile
