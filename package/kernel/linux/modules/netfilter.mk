@@ -123,10 +123,10 @@ $(eval $(call KernelPackage,nf-conntrack))
 define KernelPackage/nf-conntrack6
   SUBMENU:=$(NF_MENU)
   TITLE:=Netfilter IPv6 connection tracking
-  KCONFIG:=$(KCONFIG_NF_CONNTRACK6)
+  KCONFIG:=$(if $(filter 6.18,$(KERNEL_PATCHVER)),,$(KCONFIG_NF_CONNTRACK6))
   DEPENDS:=@IPV6 +kmod-nf-conntrack
-  FILES:=$(foreach mod,$(NF_CONNTRACK6-m),$(LINUX_DIR)/net/$(mod).ko)
-  AUTOLOAD:=$(call AutoProbe,$(notdir $(NF_CONNTRACK6-m)))
+  FILES:=$(if $(filter 6.18,$(KERNEL_PATCHVER)),,$(foreach mod,$(NF_CONNTRACK6-m),$(LINUX_DIR)/net/$(mod).ko))
+  AUTOLOAD:=$(if $(filter 6.18,$(KERNEL_PATCHVER)),,$(call AutoProbe,$(notdir $(NF_CONNTRACK6-m))))
 endef
 
 $(eval $(call KernelPackage,nf-conntrack6))
@@ -162,10 +162,10 @@ $(eval $(call KernelPackage,nf-log))
 define KernelPackage/nf-log6
   SUBMENU:=$(NF_MENU)
   TITLE:=Netfilter IPV6 Logging
-  KCONFIG:=$(KCONFIG_NF_LOG6)
+  KCONFIG:=$(if $(filter 6.18,$(KERNEL_PATCHVER)),,$(KCONFIG_NF_LOG6))
   DEPENDS:=@IPV6 +kmod-nf-log
-  FILES:=$(foreach mod,$(NF_LOG6-m),$(LINUX_DIR)/net/$(mod).ko)
-  AUTOLOAD:=$(call AutoProbe,$(notdir $(NF_LOG6-m)))
+  FILES:=$(if $(filter 6.18,$(KERNEL_PATCHVER)),,$(foreach mod,$(NF_LOG6-m),$(LINUX_DIR)/net/$(mod).ko))
+  AUTOLOAD:=$(if $(filter 6.18,$(KERNEL_PATCHVER)),,$(call AutoProbe,$(notdir $(NF_LOG6-m))))
 endef
 
 $(eval $(call KernelPackage,nf-log6))
@@ -201,10 +201,10 @@ define KernelPackage/nf-flow
   KCONFIG:= \
 	CONFIG_NETFILTER_INGRESS=y \
 	CONFIG_NF_FLOW_TABLE \
-	CONFIG_NF_FLOW_TABLE_HW
-  DEPENDS:=+kmod-nf-conntrack
+	$(if $(filter 6.18,$(KERNEL_PATCHVER)),,CONFIG_NF_FLOW_TABLE_HW)
+  DEPENDS:=+kmod-nf-conntrack $(if $(filter 6.18,$(KERNEL_PATCHVER)),+kmod-nft-core)
   FILES:= $(LINUX_DIR)/net/netfilter/nf_flow_table.ko
-  AUTOLOAD:=$(call AutoProbe,nf_flow_table nf_flow_table_hw)
+  AUTOLOAD:=$(call AutoProbe,nf_flow_table $(if $(filter 6.18,$(KERNEL_PATCHVER)),,nf_flow_table_hw))
 endef
 
 $(eval $(call KernelPackage,nf-flow))
