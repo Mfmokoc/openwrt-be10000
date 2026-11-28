@@ -1101,17 +1101,14 @@ $(eval $(call KernelPackage,crypto-sha256))
 define KernelPackage/crypto-sha512
   TITLE:=SHA512 digest CryptoAPI module
   DEPENDS:=+kmod-crypto-hash
-  KCONFIG:= \
-	CONFIG_CRYPTO_SHA512 \
-	CONFIG_CRYPTO_SHA512_ARM \
-	CONFIG_CRYPTO_SHA512_ARM64 \
-	CONFIG_CRYPTO_SHA512_OCTEON \
-	CONFIG_CRYPTO_SHA512_SSSE3
-  FILES:=$(LINUX_DIR)/crypto/sha512_generic.ko
-  AUTOLOAD:=$(call AutoLoad,09,sha512_generic)
+  KCONFIG:=$(if $(filter 6.18,$(KERNEL_PATCHVER)),CONFIG_CRYPTO_SHA512,CONFIG_CRYPTO_SHA512 CONFIG_CRYPTO_SHA512_ARM CONFIG_CRYPTO_SHA512_ARM64 CONFIG_CRYPTO_SHA512_OCTEON CONFIG_CRYPTO_SHA512_SSSE3)
+  FILES:=$(if $(filter 6.18,$(KERNEL_PATCHVER)),$(LINUX_DIR)/crypto/sha512.ko $(LINUX_DIR)/lib/crypto/libsha512.ko,$(LINUX_DIR)/crypto/sha512_generic.ko)
+  AUTOLOAD:=$(if $(filter 6.18,$(KERNEL_PATCHVER)),$(call AutoLoad,09,sha512),$(call AutoLoad,09,sha512_generic))
   $(call AddDepends/crypto)
 endef
 
+# Legacy architecture-specific SHA512 modules
+ifeq ($(filter 6.18,$(KERNEL_PATCHVER)),)
 define KernelPackage/crypto-sha512/arm
   FILES+=$(LINUX_DIR)/arch/arm/crypto/sha512-arm.ko
   AUTOLOAD+=$(call AutoLoad,09,sha512-arm)
@@ -1144,6 +1141,7 @@ endif
 ifdef KernelPackage/crypto-sha512/$(ARCH)
   KernelPackage/crypto-sha512/$(CRYPTO_TARGET)=\
 	  $(KernelPackage/crypto-sha512/$(ARCH))
+endif
 endif
 
 $(eval $(call KernelPackage,crypto-sha512))
