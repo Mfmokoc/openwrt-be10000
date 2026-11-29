@@ -1,0 +1,84 @@
+Subject: tools: env: add strict configuration mode
+
+Provide --strict-config for callers that require an explicit
+environment device configuration without NVMEM fallback.
+Keep the existing fallback behaviour for other callers.
+
+--- a/tools/env/fw_env.h
++++ b/tools/env/fw_env.h
+@@ -18,6 +18,7 @@
+ 	char *config_file;
+ #endif
+ 	char *lockname;
++	int strict_config;
+ };
+ 
+ /**
+--- a/tools/env/fw_env_main.c
++++ b/tools/env/fw_env_main.c
+@@ -48,6 +48,7 @@
+ 	{"help", no_argument, NULL, 'h'},
+ 	{"script", required_argument, NULL, 's'},
+ 	{"cas", no_argument, NULL, 1000},
++	{"strict-config", no_argument, NULL, 1001},
+ 	{"noheader", no_argument, NULL, 'n'},
+ 	{"lock", required_argument, NULL, 'l'},
+ 	{"version", no_argument, NULL, 'v'},
+@@ -77,6 +78,7 @@
+ #endif
+ 		" -n, --noheader       do not repeat variable name in output\n"
+ 		" -l, --lock           lock node, default:/var/lock\n"
++		" --strict-config     prohibit NVMEM fallback\n"
+ 		"\n");
+ }
+ 
+@@ -92,6 +94,7 @@
+ 		" -c, --config         configuration file, default:" CONFIG_FILE "\n"
+ #endif
+ 		" -l, --lock           lock node, default:/var/lock\n"
++		" --strict-config     prohibit NVMEM fallback\n"
+ 		" -s, --script         batch mode to minimize writes\n"
+ 		" --cas               conditional boot flag update\n"
+ 		"\n"
+@@ -135,6 +138,9 @@
+ 		case 'l':
+ 			env_opts.lockname = optarg;
+ 			break;
++		case 1001:
++			env_opts.strict_config = 1;
++			break;
+ 		case 'h':
+ 			do_printenv ? usage_printenv() : usage_env_set();
+ 			exit(EXIT_SUCCESS);
+@@ -166,6 +172,7 @@
+ 		case 'n':
+ 			noheader = 1;
+ 			break;
++		case 1001:
+ 		case 'a':
+ 		case 'c':
+ 		case 'h':
+@@ -196,6 +203,7 @@
+ 		case 's':
+ 			script_file = optarg;
+ 			break;
++		case 1001:
+ 		case 'a':
+ 		case 'c':
+ 		case 'h':
+--- a/tools/env/fw_env.c
++++ b/tools/env/fw_env.c
+@@ -2061,6 +2061,13 @@
+ #if defined(CONFIG_FILE)
+ 	/* Fills in DEVNAME(), ENVSIZE(), DEVESIZE(). Or don't. */
+ 	if (get_config(opts->config_file)) {
++		if (opts->strict_config) {
++			fprintf(stderr,
++				"Strict mode: cannot parse environment config '%s'\n",
++				opts->config_file);
++			return -EINVAL;
++		}
++
+ 		if (find_nvmem_device()) {
+ 			fprintf(stderr, "Cannot parse config file '%s': %m\n",
+ 				opts->config_file);

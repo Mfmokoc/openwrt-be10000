@@ -1,0 +1,108 @@
+Subject: tools: env: validate single environment structure
+
+Validate the bounded NUL-terminated environment list after CRC
+verification and before variable lookup or modification.
+Reject malformed entries and duplicate Xiaomi boot flags.
+Reject environment images smaller than their required header.
+
+--- a/tools/env/fw_env.c
++++ b/tools/env/fw_env.c
+@@ -1578,6 +1578,70 @@
+ /*
+  * Prevent confusion if running from erased flash memory
+  */
++
++/*
++ * Validate single-copy environment structure before any
++ * variable lookup or modification.
++ *
++ * A valid CRC alone does not guarantee a terminated list.
++ * Reject duplicate Xiaomi boot flags to avoid ambiguous reads.
++ */
++static int single_env_structure_valid(const char *data,
++				      size_t size)
++{
++	static const char * const keys[] = {
++		"flag_boot_rootfs",
++		"flag_last_success",
++		"flag_boot_success",
++		"flag_ota_reboot",
++		"flag_try_sys1_failed",
++		"flag_try_sys2_failed"
++	};
++	const char *p = data;
++	const char *end;
++	const char *nul, *eq;
++	unsigned int seen = 0;
++	unsigned int i;
++
++	if (size < 2)
++		return 0;
++
++	end = data + size;
++
++	/* Empty environments also require two NUL bytes. */
++	if (!*p)
++		return p[1] == '\0';
++
++	while (p < end && *p) {
++		nul = memchr(p, '\0', end - p);
++		if (!nul)
++			return 0;
++
++		eq = memchr(p, '=', nul - p);
++		if (!eq || eq == p)
++			return 0;
++
++		for (i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
++			if ((size_t)(eq - p) == strlen(keys[i]) &&
++			    !memcmp(p, keys[i], eq - p)) {
++				if (seen & (1U << i))
++					return 0;
++
++				seen |= 1U << i;
++				break;
++			}
++		}
++
++		p = nul + 1;
++	}
++
++	/*
++	 * The preceding entry ended with NUL.
++	 * Require another NUL within the allocated data area.
++	 */
++	return p < end && *p == '\0';
++}
++
+ int fw_env_open(struct env_opts *opts)
+ {
+ 	int crc0, crc0_ok;
+@@ -1619,6 +1683,14 @@
+ 		if (!crc0_ok) {
+ 			fprintf(stderr,
+ 				"Error: Bad CRC, refusing invalid environment\n");
++			ret = -EINVAL;
++			goto open_cleanup;
++		}
++
++		if (!single_env_structure_valid(single->data,
++						ENV_SIZE)) {
++			fprintf(stderr,
++				"Error: malformed single environment\n");
+ 			ret = -EINVAL;
+ 			goto open_cleanup;
+ 		}
+@@ -2029,6 +2101,12 @@
+ 		}
+ 	}
+ 
++	if (CUR_ENVSIZE < sizeof(uint32_t) +
++	    (have_redund_env ? sizeof(char) : 0) + 2) {
++		fprintf(stderr, "Environment image too small\n");
++		return -EINVAL;
++	}
++
+ 	usable_envsize = CUR_ENVSIZE - sizeof(uint32_t);
+ 	if (have_redund_env)
+ 		usable_envsize -= sizeof(char);

@@ -1,0 +1,152 @@
+Subject: tools: env: harden environment lock acquisition
+
+Reject unsafe lock directories, symlinks, special files,
+unexpected owners, writable permissions and hard links.
+Validate lock inode identity again after acquiring flock.
+Do not truncate the lock file.
+
+--- a/tools/env/fw_env_main.c
++++ b/tools/env/fw_env_main.c
+@@ -33,6 +33,7 @@
+ #include <string.h>
+ #include <stdlib.h>
+ #include <sys/file.h>
++#include <sys/stat.h>
+ #include <unistd.h>
+ #include <version.h>
+ #include "fw_env_private.h"
+@@ -210,6 +211,114 @@
+ 	return 0;
+ }
+ 
++
++/*
++ * Validate the lock inode before and after acquiring flock.
++ * Never truncate or unlink the lock file.
++ */
++static int lockfile_valid(int fd, const char *path)
++{
++	struct stat opened, named;
++
++	if (fstat(fd, &opened) || lstat(path, &named))
++		return 0;
++
++	if (!S_ISREG(opened.st_mode) ||
++	    !S_ISREG(named.st_mode) ||
++	    opened.st_uid != geteuid() ||
++	    named.st_uid != geteuid() ||
++	    opened.st_nlink != 1 ||
++	    named.st_nlink != 1 ||
++	    (opened.st_mode & 0022) ||
++	    (named.st_mode & 0022))
++		return 0;
++
++	return opened.st_dev == named.st_dev &&
++	       opened.st_ino == named.st_ino;
++}
++
++/*
++ * Accept a trusted directory or a trusted sticky directory.
++ * The default /var/lock resolves to /tmp/lock on OpenWrt.
++ */
++static int lockdir_valid(const char *path)
++{
++	struct stat st;
++	char *dir, *slash;
++	int valid = 0;
++
++	dir = strdup(path);
++	if (!dir)
++		return 0;
++
++	slash = strrchr(dir, '/');
++	if (!slash)
++		goto out;
++
++	if (slash == dir)
++		slash[1] = '\0';
++	else
++		*slash = '\0';
++
++	if (stat(dir, &st))
++		goto out;
++
++	if (!S_ISDIR(st.st_mode))
++		goto out;
++
++	if (st.st_uid != 0 && st.st_uid != geteuid())
++		goto out;
++
++	if ((st.st_mode & 0022) &&
++	    !(st.st_mode & S_ISVTX))
++		goto out;
++
++	valid = 1;
++
++out:
++	free(dir);
++	return valid;
++}
++
++static int acquire_env_lock(const char *path)
++{
++	int fd;
++
++	if (!lockdir_valid(path)) {
++		fprintf(stderr, "Unsafe environment lock directory\n");
++		return -1;
++	}
++
++	fd = open(path, O_WRONLY | O_CREAT |
++		  O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK, 0600);
++
++	if (fd < 0) {
++		fprintf(stderr, "Error opening lock file %s\n", path);
++		return -1;
++	}
++
++	if (!lockfile_valid(fd, path)) {
++		fprintf(stderr, "Unsafe environment lock file\n");
++		goto fail;
++	}
++
++	if (flock(fd, LOCK_EX)) {
++		fprintf(stderr, "Error locking file %s\n", path);
++		goto fail;
++	}
++
++	if (!lockdir_valid(path) || !lockfile_valid(fd, path)) {
++		fprintf(stderr, "Environment lock changed\n");
++		goto fail;
++	}
++
++	return fd;
++
++fail:
++	close(fd);
++	return -1;
++}
++
+ int main(int argc, char *argv[])
+ {
+ 	char *lockname = "/var/lock/" CMD_PRINTENV ".lock";
+@@ -261,15 +370,10 @@
+ 			env_opts.lockname, CMD_PRINTENV);
+ 	}
+ 
+-	lockfd = open(lockname, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+-	if (-1 == lockfd) {
+-		fprintf(stderr, "Error opening lock file %s\n", lockname);
+-		return EXIT_FAILURE;
+-	}
+-
+-	if (-1 == flock(lockfd, LOCK_EX)) {
+-		fprintf(stderr, "Error locking file %s\n", lockname);
+-		close(lockfd);
++	lockfd = acquire_env_lock(lockname);
++	if (lockfd < 0) {
++		if (env_opts.lockname)
++			free(lockname);
+ 		return EXIT_FAILURE;
+ 	}
+ 

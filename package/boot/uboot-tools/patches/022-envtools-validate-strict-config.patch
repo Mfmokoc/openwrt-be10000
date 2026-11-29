@@ -1,0 +1,171 @@
+Subject: tools: env: validate complete strict configuration
+
+Require exactly one complete five-field configuration entry.
+Reject malformed records, duplicate entries, embedded NUL,
+numeric overflow and incomplete configuration reads.
+Preserve the ordinary configuration parser for other callers.
+
+--- a/tools/env/fw_env.c
++++ b/tools/env/fw_env.c
+@@ -14,6 +14,7 @@
+ #include <compiler.h>
+ #include <env.h>
+ #include <errno.h>
++#include <limits.h>
+ #include <env_flags.h>
+ #include <fcntl.h>
+ #include <libgen.h>
+@@ -355,6 +356,7 @@
+ 
+ #if defined(CONFIG_FILE)
+ static int get_config(char *);
++static int get_strict_config(const char *);
+ #endif
+ 
+ static char *skip_chars(char *s)
+@@ -2060,7 +2062,9 @@
+ 
+ #if defined(CONFIG_FILE)
+ 	/* Fills in DEVNAME(), ENVSIZE(), DEVESIZE(). Or don't. */
+-	if (get_config(opts->config_file)) {
++	if (opts->strict_config ?
++	    get_strict_config(opts->config_file) :
++	    get_config(opts->config_file)) {
+ 		if (opts->strict_config) {
+ 			fprintf(stderr,
+ 				"Strict mode: cannot parse environment config '%s'\n",
+@@ -2137,6 +2141,134 @@
+ }
+ 
+ #if defined(CONFIG_FILE)
++
++/*
++ * Parse a complete unsigned numeric token.
++ * Reject signs, overflow and trailing characters.
++ */
++static int strict_config_number(const char *token,
++				int base, unsigned long *value)
++{
++	char *end;
++
++	if (!token || !isdigit((unsigned char)token[0]))
++		return -1;
++
++	errno = 0;
++	*value = strtoul(token, &end, base);
++
++	if (errno || *end)
++		return -1;
++
++	return 0;
++}
++
++/*
++ * Strict single-copy configuration parser.
++ * Read the complete file before accepting any device.
++ */
++static int get_strict_config(const char *fname)
++{
++	FILE *fp;
++	char *line = NULL;
++	char *device = NULL;
++	char *token, *save;
++	char *fields[5];
++	size_t capacity = 0;
++	ssize_t len;
++	unsigned long offset, envsize, secsize, numsec;
++	int count = 0;
++	int i;
++	int ret = -1;
++
++	if (!fname)
++		return -1;
++
++	fp = fopen(fname, "r");
++	if (!fp)
++		return -1;
++
++	while ((len = getline(&line, &capacity, fp)) != -1) {
++		if (memchr(line, '\0', len))
++			goto out;
++
++		token = line;
++		while (isspace((unsigned char)*token))
++			token++;
++
++		if (!*token || *token == '#')
++			continue;
++
++		if (count)
++			goto out;
++
++		save = NULL;
++
++		for (i = 0; i < 5; i++) {
++			fields[i] = strtok_r(i ? NULL : token,
++					     " \t\r\n", &save);
++			if (!fields[i])
++				goto out;
++		}
++
++		if (strtok_r(NULL, " \t\r\n", &save))
++			goto out;
++
++		if (fields[0][0] != '/')
++			goto out;
++
++		if (strict_config_number(fields[1], 0, &offset) ||
++		    strict_config_number(fields[2], 16, &envsize) ||
++		    strict_config_number(fields[3], 16, &secsize) ||
++		    strict_config_number(fields[4], 16, &numsec))
++			goto out;
++
++		if (offset > LLONG_MAX ||
++		    envsize < sizeof(uint32_t) + 2 ||
++		    !secsize || !numsec ||
++		    offset % secsize ||
++		    numsec > ULONG_MAX / secsize ||
++		    envsize > numsec * secsize ||
++		    numsec * secsize > LLONG_MAX - offset)
++			goto out;
++
++		device = strdup(fields[0]);
++		if (!device)
++			goto out;
++
++		count++;
++	}
++
++	if (ferror(fp) || !feof(fp) || count != 1)
++		goto out;
++
++	if (fclose(fp)) {
++		fp = NULL;
++		goto out;
++	}
++
++	fp = NULL;
++
++	DEVNAME(0) = device;
++	DEVOFFSET(0) = offset;
++	ENVSIZE(0) = envsize;
++	DEVESIZE(0) = secsize;
++	ENVSECTORS(0) = numsec;
++
++	have_redund_env = 0;
++	device = NULL;
++	ret = 0;
++
++out:
++	if (fp)
++		fclose(fp);
++
++	free(device);
++	free(line);
++
++	return ret;
++}
++
+ static int get_config(char *fname)
+ {
+ 	FILE *fp;

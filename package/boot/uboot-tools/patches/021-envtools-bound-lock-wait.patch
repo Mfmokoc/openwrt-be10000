@@ -1,0 +1,87 @@
+Subject: tools: env: bound environment lock wait
+
+Acquire the environment lock using nonblocking flock.
+Limit contention wait using CLOCK_MONOTONIC.
+Do not interrupt an active environment transaction.
+
+--- a/tools/env/fw_env_main.c
++++ b/tools/env/fw_env_main.c
+@@ -28,6 +28,8 @@
+ 
+ #include <env.h>
+ #include <fcntl.h>
++#include <errno.h>
++#include <time.h>
+ #include <getopt.h>
+ #include <stdio.h>
+ #include <string.h>
+@@ -288,6 +290,57 @@
+ 	return valid;
+ }
+ 
++
++#define ENV_LOCK_TIMEOUT_SEC 10
++#define ENV_LOCK_POLL_NS 100000000L
++
++static int lock_deadline_reached(const struct timespec *now,
++				 const struct timespec *deadline)
++{
++	return now->tv_sec > deadline->tv_sec ||
++	       (now->tv_sec == deadline->tv_sec &&
++		now->tv_nsec >= deadline->tv_nsec);
++}
++
++/*
++ * Bound lock acquisition using monotonic time.
++ * Never interrupt an operation that already owns the lock.
++ */
++static int flock_with_timeout(int fd)
++{
++	struct timespec deadline, now;
++	struct timespec pause = {
++		.tv_sec = 0,
++		.tv_nsec = ENV_LOCK_POLL_NS
++	};
++
++	if (clock_gettime(CLOCK_MONOTONIC, &deadline))
++		return -1;
++
++	deadline.tv_sec += ENV_LOCK_TIMEOUT_SEC;
++
++	for (;;) {
++		if (clock_gettime(CLOCK_MONOTONIC, &now))
++			return -1;
++
++		if (lock_deadline_reached(&now, &deadline)) {
++			errno = ETIMEDOUT;
++			return -1;
++		}
++
++		if (!flock(fd, LOCK_EX | LOCK_NB))
++			return 0;
++
++		if (errno != EWOULDBLOCK &&
++		    errno != EAGAIN &&
++		    errno != EINTR)
++			return -1;
++
++		if (nanosleep(&pause, NULL) && errno != EINTR)
++			return -1;
++	}
++}
++
+ static int acquire_env_lock(const char *path)
+ {
+ 	int fd;
+@@ -310,8 +363,9 @@
+ 		goto fail;
+ 	}
+ 
+-	if (flock(fd, LOCK_EX)) {
+-		fprintf(stderr, "Error locking file %s\n", path);
++	if (flock_with_timeout(fd)) {
++		fprintf(stderr, "Error locking file %s: %s\n",
++			path, strerror(errno));
+ 		goto fail;
+ 	}
+ 

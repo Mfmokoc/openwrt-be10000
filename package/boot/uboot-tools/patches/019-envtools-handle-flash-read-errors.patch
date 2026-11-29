@@ -1,0 +1,39 @@
+Subject: tools: env: handle flash read and seek failures
+
+Check the result of lseek before reading environment data.
+Reject premature EOF instead of looping without progress.
+Retry reads interrupted by EINTR.
+
+--- a/tools/env/fw_env.c
++++ b/tools/env/fw_env.c
+@@ -1114,13 +1114,28 @@
+ 		 * If a block is bad, we retry in the next block at the same
+ 		 * offset - see env/nand.c::writeenv()
+ 		 */
+-		lseek(fd, blockstart + block_seek, SEEK_SET);
++		if (lseek(fd, blockstart + block_seek, SEEK_SET) == -1) {
++			fprintf(stderr, "Read seek error on %s: %s\n",
++				DEVNAME(dev), strerror(errno));
++			return -1;
++		}
+ 
+ 		while (readlen) {
+ 			rc = read(fd, buf + processed, readlen);
+-			if (rc == -1) {
++			if (rc < 0) {
++				if (errno == EINTR)
++					continue;
++
+ 				fprintf(stderr, "Read error on %s: %s\n",
+ 					DEVNAME(dev), strerror(errno));
++				return -1;
++			}
++
++			if (rc == 0) {
++				fprintf(stderr,
++					"Unexpected end of environment on %s\n",
++					DEVNAME(dev));
++				errno = EIO;
+ 				return -1;
+ 			}
+ #ifdef DEBUG
