@@ -1,0 +1,263 @@
+Subject: tools: env: conditional update of Xiaomi A/B boot flags
+
+Compare all six expected boot flags under the standard envtools lock.
+Reject stale or malformed environments before flushing changes.
+Verify the complete environment image before releasing the lock.
+Propagate unexpected flash synchronization errors.
+
+--- a/tools/env/fw_env.h
++++ b/tools/env/fw_env.h
+@@ -104,6 +104,8 @@
+  */
+ int fw_env_open(struct env_opts *opts);
+ 
++int fw_env_cas(int argc, char *argv[], struct env_opts *opts);
++
+ /**
+  * fw_getenv() - lookup variable in the RAM cache
+  *
+--- a/tools/env/fw_env_main.c
++++ b/tools/env/fw_env_main.c
+@@ -46,6 +46,7 @@
+ 	{"config", required_argument, NULL, 'c'},
+ 	{"help", no_argument, NULL, 'h'},
+ 	{"script", required_argument, NULL, 's'},
++	{"cas", no_argument, NULL, 1000},
+ 	{"noheader", no_argument, NULL, 'n'},
+ 	{"lock", required_argument, NULL, 'l'},
+ 	{"version", no_argument, NULL, 'v'},
+@@ -59,6 +60,7 @@
+ 
+ /* getenv options */
+ static char *script_file;
++static int cas_mode;
+ 
+ void usage_printenv(void)
+ {
+@@ -90,6 +92,7 @@
+ #endif
+ 		" -l, --lock           lock node, default:/var/lock\n"
+ 		" -s, --script         batch mode to minimize writes\n"
++		" --cas               conditional boot flag update\n"
+ 		"\n"
+ 		"Examples:\n"
+ 		"  fw_setenv foo bar   set variable foo equal bar\n"
+@@ -186,6 +189,9 @@
+ 	while ((c = getopt_long(argc, argv, "a:c:ns:l:h:v", long_options, NULL))
+ 		!= EOF) {
+ 		switch (c) {
++		case 1000:
++			cas_mode = 1;
++			break;
+ 		case 's':
+ 			script_file = optarg;
+ 			break;
+@@ -238,6 +244,11 @@
+ 	argc -= optind;
+ 	argv += optind;
+ 
++	if (cas_mode && (do_printenv || script_file)) {
++		fprintf(stderr, "CAS cannot be combined with print or script mode\n");
++		return EXIT_FAILURE;
++	}
++
+ 	if (env_opts.lockname) {
+ 		lockname = malloc(strlen(env_opts.lockname) +
+ 				sizeof(CMD_PRINTENV) + 10);
+@@ -266,7 +277,10 @@
+ 		if (fw_printenv(argc, argv, noheader, &env_opts) != 0)
+ 			retval = EXIT_FAILURE;
+ 	} else {
+-		if (!script_file) {
++		if (cas_mode) {
++			if (fw_env_cas(argc, argv, &env_opts) != 0)
++				retval = EXIT_FAILURE;
++		} else if (!script_file) {
+ 			if (fw_env_set(argc, argv, &env_opts) != 0)
+ 				retval = EXIT_FAILURE;
+ 		} else {
+--- a/tools/env/fw_env.c
++++ b/tools/env/fw_env.c
+@@ -660,6 +660,166 @@
+  *	    modified or deleted
+  *
+  */
++
++/*
++ * Conditional update of the six Xiaomi A/B boot flags.
++ * Called while the standard envtools lock is held.
++ * Compare every expected value before modifying the RAM cache.
++ */
++int fw_env_cas(int argc, char *argv[], struct env_opts *opts)
++{
++	static const char * const keys[] = {
++		"flag_boot_rootfs",
++		"flag_last_success",
++		"flag_boot_success",
++		"flag_ota_reboot",
++		"flag_try_sys1_failed",
++		"flag_try_sys2_failed"
++	};
++	unsigned int seen = 0;
++	int i, j, k, limit;
++	int ret = -1;
++	char *name, *value;
++	void *verify = NULL;
++
++	if (argc != 18) {
++		fprintf(stderr, "CAS requires all six boot flag triples\n");
++		return -1;
++	}
++
++	/* Validate the complete request before opening ENV. */
++	for (i = 0; i < argc; i += 3) {
++		for (j = 0; j < 6; j++)
++			if (!strcmp(argv[i], keys[j]))
++				break;
++
++		if (j == 6 || (seen & (1U << j))) {
++			fprintf(stderr, "CAS invalid or duplicate key\n");
++			return -1;
++		}
++		seen |= 1U << j;
++		limit = j < 4 ? '1' : '6';
++
++		for (k = 1; k <= 2; k++) {
++			value = argv[i + k];
++			if (strlen(value) != 1 ||
++			    value[0] < '0' || value[0] > limit) {
++				fprintf(stderr, "CAS invalid flag value\n");
++				return -1;
++			}
++		}
++	}
++
++	if (seen != 0x3f)
++		return -1;
++
++	if (fw_env_open(opts))
++		return -1;
++
++	if (have_redund_env) {
++		fprintf(stderr, "CAS requires a single environment\n");
++		goto out;
++	}
++
++	/*
++	 * Require a structurally valid environment with exactly
++	 * one occurrence of every protected variable.
++	 */
++	{
++		char *p = environment.data;
++		char *end = p + ENV_SIZE;
++		char *nul, *eq;
++		unsigned int found = 0;
++
++		while (p < end && *p) {
++			nul = memchr(p, '\0', end - p);
++			if (!nul)
++				goto malformed;
++
++			eq = memchr(p, '=', nul - p);
++			if (!eq || eq == p)
++				goto malformed;
++
++			for (j = 0; j < 6; j++) {
++				if ((size_t)(eq - p) == strlen(keys[j]) &&
++				    !memcmp(p, keys[j], eq - p)) {
++					if (found & (1U << j))
++						goto malformed;
++					found |= 1U << j;
++					break;
++				}
++			}
++
++			p = nul + 1;
++		}
++
++		if (p >= end || found != 0x3f)
++			goto malformed;
++
++		goto compare;
++
++malformed:
++		fprintf(stderr, "CAS malformed or incomplete environment\n");
++		goto out;
++	}
++
++compare:
++	/* No writes, even in RAM, until every comparison succeeds. */
++	for (i = 0; i < argc; i += 3) {
++		name = argv[i];
++		value = fw_getenv(name);
++
++		if (!value || strcmp(value, argv[i + 1])) {
++			fprintf(stderr, "CAS mismatch: %s\n", name);
++			goto out;
++		}
++	}
++
++	for (i = 0; i < argc; i += 3) {
++		name = argv[i];
++		value = argv[i + 2];
++
++		if (env_flags_validate_type(name, value) < 0 ||
++		    fw_env_write(name, value))
++			goto out;
++	}
++
++	/*
++	 * Allocate the verification buffer before attempting
++	 * persistent storage.
++	 */
++	verify = malloc(CUR_ENVSIZE);
++	if (!verify)
++		goto out;
++
++	if (fw_env_flush(opts)) {
++		fprintf(stderr,
++			"CAS storage failure: environment state uncertain\n");
++		goto out;
++	}
++
++	/*
++	 * Read back the complete image while the caller still
++	 * holds the standard envtools lock.
++	 *
++	 * Comparing the whole image includes its CRC and all
++	 * unrelated environment variables.
++	 */
++	if (flash_io(O_RDONLY, verify, CUR_ENVSIZE) ||
++	    memcmp(verify, environment.image, CUR_ENVSIZE)) {
++		fprintf(stderr,
++			"CAS verification failure: environment state uncertain\n");
++		goto out;
++	}
++
++	ret = 0;
++
++out:
++	free(verify);
++	fw_env_close(opts);
++	return ret;
++}
++
+ int fw_env_set(int argc, char *argv[], struct env_opts *opts)
+ {
+ 	int i;
+@@ -1335,6 +1495,7 @@
+ 		fprintf(stderr,
+ 			"fsync failed on %s: %s\n",
+ 			DEVNAME(dev_current), strerror(errno));
++		rc = -1;
+ 	}
+ 
+ 	if (fd_current != fd_target) {
+@@ -1343,6 +1504,7 @@
+ 			fprintf(stderr,
+ 				"fsync failed on %s: %s\n",
+ 				DEVNAME(dev_current), strerror(errno));
++			rc = -1;
+ 		}
+ 
+ 		if (close(fd_target)) {
