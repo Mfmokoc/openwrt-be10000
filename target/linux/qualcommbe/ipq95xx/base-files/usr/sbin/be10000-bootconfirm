@@ -1,0 +1,150 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+#
+# Xiaomi BE10000 manual boot confirmation.
+# Never confirm a trial boot automatically.
+
+. /lib/functions/be10000-ab.sh || exit 1
+
+usage() {
+    cat <<'HELP'
+Xiaomi BE10000 A/B boot confirmation
+
+Usage:
+  be10000-bootconfirm status
+  be10000-bootconfirm check
+  be10000-bootconfirm plan
+  be10000-bootconfirm confirm
+
+Commands:
+  status   Show current boot state (read-only).
+  check    Validate confirmation policy (read-only).
+  plan     Display conditional ENV transaction (read-only).
+  confirm  Explicitly confirm the current trial boot.
+
+WARNING:
+  Only confirm after verifying router operation.
+  Never retry an uncertain ENV storage operation.
+HELP
+}
+
+show_status() (
+    local active flags state marker
+
+    set -f
+
+    active="$(be10000_check_boot_topology)" ||
+        return 1
+
+    flags="$(be10000_read_boot_flags)" ||
+        return 1
+
+    set -- $flags
+
+    [ "$#" -eq 6 ] || return 1
+
+    printf 'active_slot=%s\n' "$active"
+    printf 'active_partition=%s\n' \
+        "$(be10000_slot_to_partition "$active")"
+
+    printf 'flag_boot_rootfs=%s\n' "$1"
+    printf 'flag_last_success=%s\n' "$2"
+    printf 'flag_boot_success=%s\n' "$3"
+    printf 'flag_ota_reboot=%s\n' "$4"
+    printf 'flag_try_sys1_failed=%s\n' "$5"
+    printf 'flag_try_sys2_failed=%s\n' "$6"
+
+    if state="$(be10000_classify_boot_state \
+        "$active" "$1" "$2" "$3" "$4")"
+    then
+        printf 'boot_state=%s\n' "$state"
+    else
+        printf '%s\n' 'boot_state=invalid'
+    fi
+
+    marker="$(be10000_storage_marker_path)" ||
+        return 1
+
+    if [ -e "$marker" ] || [ -L "$marker" ]; then
+        printf '%s\n' 'storage_state=uncertain'
+        printf '%s\n' 'confirmation_allowed=no'
+        return 1
+    fi
+
+    printf '%s\n' 'storage_state=no_error_marker'
+
+    if be10000_check_confirm_policy \
+        "$active" "$@" >/dev/null 2>&1
+    then
+        printf '%s\n' 'confirmation_allowed=yes'
+    else
+        printf '%s\n' 'confirmation_allowed=no'
+    fi
+
+    [ -n "$state" ]
+)
+
+check_confirmation() (
+    local snapshot
+
+    be10000_check_storage_state || return 1
+
+    snapshot="$(be10000_confirm_preflight)" ||
+        return 1
+
+    printf 'validated_snapshot=%s\n' "$snapshot"
+    printf '%s\n' 'confirmation_allowed=yes'
+    printf '%s\n' 'ENV unchanged'
+)
+
+show_plan() {
+    be10000_check_storage_state || return 1
+
+    be10000_prepare_confirmation
+}
+
+confirm_boot() (
+    local active
+
+    [ "$(id -u)" = "0" ] || {
+        printf '%s\n' \
+            'Root privileges required' >&2
+        return 1
+    }
+
+    active="$(be10000_confirm_boot)" || {
+        printf '%s\n' \
+            'Confirmation failed. Inspect boot state before further action.' >&2
+        return 1
+    }
+
+    printf 'confirmed_slot=%s\n' "$active"
+    printf '%s\n' 'ENV confirmation successful'
+)
+
+[ "$#" -le 1 ] || {
+    usage >&2
+    exit 1
+}
+
+case "${1:-help}" in
+    help|-h|--help)
+        usage
+        ;;
+    status)
+        be10000_ab_locked show_status
+        ;;
+    check)
+        be10000_ab_locked check_confirmation
+        ;;
+    plan)
+        be10000_ab_locked show_plan
+        ;;
+    confirm)
+        confirm_boot
+        ;;
+    *)
+        usage >&2
+        exit 1
+        ;;
+esac

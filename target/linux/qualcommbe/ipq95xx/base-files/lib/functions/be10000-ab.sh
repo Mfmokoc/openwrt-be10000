@@ -576,3 +576,373 @@ be10000_check_all_device_nodes() {
         /dev/ubiblock0_1 block \
         /sys/class/block/ubiblock0_1/dev
 }
+
+# Classify boot state without modifying the environment.
+#
+# Arguments:
+#   1: actual active slot
+#   2: flag_boot_rootfs
+#   3: flag_last_success
+#   4: flag_boot_success
+#   5: flag_ota_reboot
+#
+# Only known Xiaomi boot states are accepted.
+
+be10000_classify_boot_state() {
+    [ "$#" -eq 5 ] || return 1
+
+    local active="$1"
+    local boot="$2"
+    local last="$3"
+    local success="$4"
+    local ota="$5"
+    local value
+
+    for value in "$active" "$boot" "$last" "$success" "$ota"
+    do
+        be10000_slot_valid "$value" || {
+            be10000_ab_error "invalid boot state value"
+            return 1
+        }
+    done
+
+    [ "$active" = "$boot" ] || {
+        be10000_ab_error "active slot and boot flag disagree"
+        return 1
+    }
+
+    if [ "$active" = "$last" ]; then
+        case "$success:$ota" in
+            1:0)
+                printf '%s\n' confirmed
+                return 0
+                ;;
+            1:1)
+                printf '%s\n' pending
+                return 0
+                ;;
+        esac
+    else
+        if [ "$success" = "0" ] &&
+           [ "$ota" = "1" ]; then
+            printf '%s\n' trial
+            return 0
+        fi
+    fi
+
+    be10000_ab_error "unsupported boot state"
+    return 1
+}
+
+# Read and parse a single consistent snapshot of boot flags.
+# Never evaluate environment contents as shell code.
+#
+# Output order:
+# boot last success ota tries1 tries2
+
+be10000_parse_boot_flags() {
+    printf '%s\n' "$1" | awk '
+        BEGIN {
+            FS = "="
+
+            keys[1] = "flag_boot_rootfs"
+            keys[2] = "flag_last_success"
+            keys[3] = "flag_boot_success"
+            keys[4] = "flag_ota_reboot"
+            keys[5] = "flag_try_sys1_failed"
+            keys[6] = "flag_try_sys2_failed"
+
+            for (i = 1; i <= 6; i++)
+                allowed[keys[i]] = i
+        }
+
+        {
+            if (NF != 2 || !($1 in allowed)) {
+                invalid = 1
+                next
+            }
+
+            idx = allowed[$1]
+
+            if (++seen[idx] != 1)
+                invalid = 1
+
+            if (idx <= 4) {
+                if ($2 !~ /^[01]$/)
+                    invalid = 1
+            } else {
+                if ($2 !~ /^[0-6]$/)
+                    invalid = 1
+            }
+
+            values[idx] = $2
+        }
+
+        END {
+            for (i = 1; i <= 6; i++)
+                if (seen[i] != 1)
+                    invalid = 1
+
+            if (invalid)
+                exit 1
+
+            printf "%s %s %s %s %s %s\n",
+                values[1], values[2], values[3],
+                values[4], values[5], values[6]
+        }
+    ' || {
+        be10000_ab_error "invalid or incomplete boot flags"
+        return 1
+    }
+}
+
+be10000_read_boot_flags() {
+    local env raw
+
+    be10000_check_board || return 1
+    be10000_check_env_config || return 1
+
+    env="$(be10000_check_env_mtd)" || return 1
+    be10000_check_mtd_node "$env" || return 1
+
+    raw="$(fw_printenv \
+        flag_boot_rootfs \
+        flag_last_success \
+        flag_boot_success \
+        flag_ota_reboot \
+        flag_try_sys1_failed \
+        flag_try_sys2_failed)" || {
+            be10000_ab_error "cannot read boot flags"
+            return 1
+        }
+
+    be10000_parse_boot_flags "$raw"
+}
+
+# Strict DEV01 confirmation policy.
+#
+# Arguments:
+#   active boot last success ota tries1 tries2
+#
+# Only the first trial boot may be confirmed.
+
+be10000_check_confirm_policy() {
+    [ "$#" -eq 7 ] || return 1
+
+    local active="$1"
+    local boot="$2"
+    local last="$3"
+    local success="$4"
+    local ota="$5"
+    local tries1="$6"
+    local tries2="$7"
+    local state
+
+    state="$(be10000_classify_boot_state \
+        "$active" "$boot" "$last" "$success" "$ota")" ||
+        return 1
+
+    [ "$state" = "trial" ] || {
+        be10000_ab_error "confirmation requires trial state"
+        return 1
+    }
+
+    case "$active:$tries1:$tries2" in
+        0:1:0|1:0:1)
+            return 0
+            ;;
+        *)
+            be10000_ab_error "unexpected trial boot counters"
+            return 1
+            ;;
+    esac
+}
+
+# Read-only confirmation preflight.
+# Does not grant permission to write without transaction locking.
+
+be10000_confirm_preflight() (
+    local active flags
+
+    set -f
+
+    active="$(be10000_check_boot_topology)" || return 1
+    flags="$(be10000_read_boot_flags)" || return 1
+
+    set -- $flags
+
+    [ "$#" -eq 6 ] || return 1
+
+    be10000_check_confirm_policy "$active" "$@" ||
+        return 1
+
+    printf '%s %s\n' "$active" "$flags"
+)
+
+# Construct the conditional confirmation transaction.
+# Output consists of six validated name/expected/new triples.
+# This function never writes ENV.
+
+be10000_confirm_transaction() {
+    [ "$#" -eq 7 ] || return 1
+
+    local active="$1"
+    local boot="$2"
+    local last="$3"
+    local success="$4"
+    local ota="$5"
+    local tries1="$6"
+    local tries2="$7"
+
+    be10000_check_confirm_policy "$@" || return 1
+
+    printf '%s %s %s\n' \
+        flag_boot_rootfs "$boot" "$active" \
+        flag_last_success "$last" "$active" \
+        flag_boot_success "$success" 1 \
+        flag_ota_reboot "$ota" 0 \
+        flag_try_sys1_failed "$tries1" 0 \
+        flag_try_sys2_failed "$tries2" 0
+}
+
+# Read-only preparation of the confirmation transaction.
+# Revalidate the complete boot topology before constructing CAS.
+
+be10000_prepare_confirmation() (
+    local snapshot
+
+    set -f
+
+    snapshot="$(be10000_confirm_preflight)" || return 1
+
+    set -- $snapshot
+
+    [ "$#" -eq 7 ] || return 1
+
+    be10000_confirm_transaction "$@"
+)
+
+# Serialize BE10000 confirmation and trial rollback operations.
+#
+# Lock ordering:
+#   1. BE10000 A/B lock
+#   2. Internal envtools lock
+#
+# Never unlink the lock file during normal operation.
+
+be10000_ab_lock_path() {
+    printf '%s\n' /var/lock/be10000-ab.lock
+}
+
+be10000_ab_locked() (
+    local lock
+
+    [ "$#" -gt 0 ] || return 1
+
+    lock="$(be10000_ab_lock_path)" || return 1
+
+    [ -n "$lock" ] || return 1
+
+    [ ! -L "$lock" ] || {
+        be10000_ab_error "invalid A/B lock symlink"
+        return 1
+    }
+
+    umask 077
+
+    exec 9>>"$lock" || {
+        be10000_ab_error "cannot open A/B lock"
+        return 1
+    }
+
+    flock -n -x 9 || {
+        be10000_ab_error "another A/B operation is running"
+        return 1
+    }
+
+    "$@"
+)
+
+# Prevent automatic retries after an uncertain ENV transaction.
+# The marker resides in RAM and survives until the next boot.
+
+be10000_storage_marker_path() {
+    printf '%s\n' /tmp/be10000-ab-storage-uncertain
+}
+
+be10000_check_storage_state() {
+    local marker
+
+    marker="$(be10000_storage_marker_path)" || return 1
+
+    [ -n "$marker" ] || return 1
+
+    if [ -e "$marker" ] || [ -L "$marker" ]; then
+        be10000_ab_error "ENV storage state uncertain"
+        return 1
+    fi
+}
+
+# Internal confirmation operation.
+# Must only be called while holding the BE10000 A/B lock.
+
+be10000_confirm_locked() (
+    local snapshot active expected actual marker transaction
+
+    set -f
+    umask 077
+
+    be10000_check_storage_state || return 1
+
+    snapshot="$(be10000_confirm_preflight)" || return 1
+
+    set -- $snapshot
+    [ "$#" -eq 7 ] || return 1
+
+    active="$1"
+
+    transaction="$(be10000_confirm_transaction "$@")" ||
+        return 1
+
+    expected="$active $active 1 0 0 0"
+
+    set -- $transaction
+    [ "$#" -eq 18 ] || return 1
+
+    marker="$(be10000_storage_marker_path)" || return 1
+    [ -n "$marker" ] || return 1
+
+    # Create marker before attempting persistent storage.
+    # Retain it on errors or interrupted confirmation.
+    (
+        set -C
+        printf '%s\n' "confirmation in progress" > "$marker"
+    ) || return 1
+
+    if ! fw_setenv --cas "$@"; then
+        be10000_ab_error "CAS failed; automatic retry prohibited"
+        return 1
+    fi
+
+    actual="$(be10000_read_boot_flags)" || {
+        be10000_ab_error "cannot verify confirmed ENV"
+        return 1
+    }
+
+    [ "$actual" = "$expected" ] || {
+        be10000_ab_error "confirmed ENV readback mismatch"
+        return 1
+    }
+
+    rm -f "$marker" || return 1
+
+    printf '%s\n' "$active"
+)
+
+# Public confirmation entry point.
+
+be10000_confirm_boot() {
+    [ "$#" -eq 0 ] || return 1
+
+    be10000_ab_locked be10000_confirm_locked
+}
