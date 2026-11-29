@@ -523,6 +523,7 @@
 &wifi1 {
 	qcom,board-id = <1>;
 	qcom,force-unique-qrtr-id;
+	qcom,ath12k-fw-memory-mode = <0>;
 	qcom,calibration-variant = "Xiaomi-BE10000";
 
 	nvmem-cells = <&macaddr_art_6 2>;
@@ -532,6 +533,7 @@
 &wifi2 {
 	qcom,board-id = <4>;
 	qcom,force-unique-qrtr-id;
+	qcom,ath12k-fw-memory-mode = <0>;
 	qcom,calibration-variant = "Xiaomi-BE10000";
 
 	nvmem-cells = <&macaddr_art_6 3>;
@@ -541,6 +543,7 @@
 &wifi3 {
 	qcom,board-id = <2>;
 	qcom,force-unique-qrtr-id;
+	qcom,ath12k-fw-memory-mode = <0>;
 	qcom,calibration-variant = "Xiaomi-BE10000";
 
 	nvmem-cells = <&macaddr_art_6 4>;
