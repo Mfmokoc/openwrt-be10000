@@ -1,0 +1,71 @@
+Subject: tools: env: reject invalid single environment and failed updates
+
+Do not replace an invalid single environment with compiled-in defaults.
+Do not flush failed single-variable or batch updates to flash.
+
+--- a/tools/env/fw_env.c
++++ b/tools/env/fw_env.c
+@@ -715,11 +715,12 @@
+ 		value[len++] = '\0';
+ 	}
+ 
+-	fw_env_write(name, value);
++	ret = fw_env_write(name, value);
+ 
+ 	free(value);
+ 
+-	ret = fw_env_flush(opts);
++	if (!ret)
++		ret = fw_env_flush(opts);
+ 	fw_env_close(opts);
+ 
+ 	return ret;
+@@ -824,8 +825,8 @@
+ 		}
+ 
+ 		/*
+-		 * If there is an error setting a variable,
+-		 * try to save the environment and returns an error
++		 * Abort the batch on error without saving
++		 * partially applied environment changes.
+ 		 */
+ 		if (fw_env_write(name, val)) {
+ 			fprintf(stderr,
+@@ -836,13 +837,19 @@
+ 		}
+ 
+ 	}
++	if (ferror(fp) || !feof(fp)) {
++		fprintf(stderr, "Error reading environment script\n");
++		ret = -1;
++	}
++
+ 	free(line);
+ 
+ 	/* Close file if not stdin */
+-	if (strcmp(fname, "-") != 0)
+-		fclose(fp);
+-
+-	ret |= fw_env_flush(opts);
++	if (strcmp(fname, "-") != 0 && fclose(fp))
++		ret = -1;
++
++	if (!ret)
++		ret = fw_env_flush(opts);
+ 
+ 	fw_env_close(opts);
+ 
+@@ -1449,10 +1456,9 @@
+ 		crc0_ok = (crc0 == single->crc);
+ 		if (!crc0_ok) {
+ 			fprintf(stderr,
+-				"Warning: Bad CRC, using default environment\n");
+-			memcpy(single->data, default_environment,
+-			       sizeof(default_environment));
+-			environment.dirty = 1;
++				"Error: Bad CRC, refusing invalid environment\n");
++			ret = -EINVAL;
++			goto open_cleanup;
+ 		}
+ 
+ 		environment.image = buf0;
