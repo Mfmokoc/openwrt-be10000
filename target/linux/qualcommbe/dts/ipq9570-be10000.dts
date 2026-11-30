@@ -85,7 +85,8 @@
 			function = LED_FUNCTION_STATUS;
 			color = <LED_COLOR_ID_AMBER>;
 			gpios = <&tlmm 41 GPIO_ACTIVE_HIGH>;
-			default-state = "off";
+			default-state = "on";
+			panic-indicator;
 		};
 
 		network-white {
