@@ -894,6 +894,12 @@ be10000_confirm_locked() (
 
     be10000_check_storage_state || return 1
 
+    if [ -e /tmp/be10000-rollback-pending ] ||
+       [ -L /tmp/be10000-rollback-pending ]; then
+        be10000_ab_error "rollback already requested"
+        return 1
+    fi
+
     snapshot="$(be10000_confirm_preflight)" || return 1
 
     set -- $snapshot

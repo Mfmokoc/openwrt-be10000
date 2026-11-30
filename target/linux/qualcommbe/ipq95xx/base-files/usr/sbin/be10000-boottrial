@@ -1,0 +1,140 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+umask 077
+
+. /lib/functions/be10000-ab.sh || exit 1
+
+DEADLINE=600
+MARKER=/tmp/be10000-rollback-pending
+
+trial_log() {
+    logger -t be10000-boottrial "$*" || true
+}
+
+trial_normal_boot() {
+    [ ! -e /tmp/.failsafe ] &&
+    [ ! -L /tmp/.failsafe ] &&
+    [ ! -e /tmp/failsafe ] &&
+    [ ! -L /tmp/failsafe ] &&
+    [ -z "${FAILSAFE:-}" ] &&
+    [ -z "${INITRAMFS:-}" ]
+}
+
+trial_uptime() {
+    local uptime rest
+
+    read -r uptime rest < /proc/uptime || return 1
+
+    uptime="${uptime%%.*}"
+
+    case "$uptime" in
+        ''|*[!0-9]*) return 1 ;;
+    esac
+
+    printf '%s\n' "$uptime"
+}
+
+trial_locked() (
+    local active flags state now
+
+    set -f
+
+    trial_normal_boot || return 1
+
+    be10000_check_storage_state || return 1
+
+    active="$(be10000_active_slot_cmdline)" || return 1
+
+    flags="$(be10000_read_boot_flags)" || return 1
+
+    set -- $flags
+
+    [ "$#" -eq 6 ] || return 1
+
+    state="$(be10000_classify_boot_state \
+        "$active" "$1" "$2" "$3" "$4")" || return 1
+
+    case "$state" in
+        confirmed)
+            printf '%s\n' confirmed
+            return 0
+            ;;
+        trial)
+            ;;
+        *)
+            return 1
+            ;;
+    esac
+
+    be10000_check_confirm_policy "$active" "$@" || return 1
+
+    now="$(trial_uptime)" || return 1
+
+    if [ "$now" -lt "$DEADLINE" ]; then
+        printf '%s\n' waiting
+        return 0
+    fi
+
+    [ ! -e "$MARKER" ] || return 1
+    [ ! -L "$MARKER" ] || return 1
+
+    (
+        set -C
+        printf '%s\n' "trial timeout" > "$MARKER"
+    ) || return 1
+
+    trial_log "trial timeout: requesting reboot without ENV changes"
+
+    if /sbin/reboot 9>&- >/dev/null 2>&1; then
+        printf '%s\n' reboot_requested
+        return 0
+    fi
+
+    trial_log "reboot request failed; marker retained"
+
+    return 1
+)
+
+trial_main() {
+    local result
+
+    be10000_check_board || return 1
+
+    trial_normal_boot || return 1
+
+    trial_log "trial supervisor started; deadline=${DEADLINE}s"
+
+    while true; do
+        if result="$(be10000_ab_locked trial_locked)"; then
+            case "$result" in
+                confirmed)
+                    trial_log "confirmed boot; exiting"
+                    return 0
+                    ;;
+                waiting)
+                    ;;
+                reboot_requested)
+                    return 0
+                    ;;
+                *)
+                    return 1
+                    ;;
+            esac
+        else
+            trial_log "A/B state unavailable or busy; no reboot"
+        fi
+
+        if [ -e "$MARKER" ] || [ -L "$MARKER" ]; then
+            return 1
+        fi
+
+        sleep 5
+    done
+}
+
+[ "$#" -eq 0 ] || exit 1
+
+trial_main
