@@ -1,0 +1,248 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+umask 077
+
+. /lib/functions/be10000-ab.sh || exit 1
+
+WORK=/tmp/be10000-bootlog
+
+collect() {
+    echo "===== BE10000 DEV-D-04 ====="
+    echo "STAGE=$1"
+
+    echo "===== KERNEL ====="
+    uname -a
+    cat /proc/cmdline
+    cat /proc/uptime
+    cat /tmp/sysinfo/board_name
+
+    echo "===== MEMORY ====="
+    cat /proc/meminfo
+    cat /proc/iomem
+
+    echo "===== DMESG ====="
+    dmesg
+
+    echo "===== MODULES ====="
+    cat /proc/modules
+
+    echo "===== NETWORK ====="
+    ip link show
+    ip addr show
+    ip route show
+    cat /proc/net/dev
+
+    echo "===== MDIO DEVICES ====="
+
+    for P in /sys/bus/mdio_bus/devices/*; do
+        [ -e "$P" ] || continue
+        echo "$P"
+        ls -l "$P/driver"
+        cat "$P/phy_id" 2>/dev/null
+    done
+
+    echo "===== PLATFORM DEVICES ====="
+
+    for P in /sys/bus/platform/devices/*; do
+        [ -e "$P" ] || continue
+        case "${P##*/}" in
+            *ppe*|*pcs*|*mdio*|*ethernet*|*nsscc*)
+                echo "$P"
+                ls -l "$P/driver"
+                ;;
+        esac
+    done
+
+    echo "===== PHY STATUS ====="
+
+    for N in lan1 lan2 lan3 lan4 wan; do
+        [ -d "/sys/class/net/$N" ] || continue
+        echo "--- $N ---"
+        cat "/sys/class/net/$N/operstate"
+        cat "/sys/class/net/$N/carrier"
+        ls -l "/sys/class/net/$N/phydev"
+        ethtool "$N"
+        ethtool -i "$N"
+    done
+
+    echo "===== NETWORK CONFIG ====="
+    uci show network
+    cat /etc/board.json
+
+    echo "===== MOUNTS ====="
+    cat /proc/mounts
+
+    echo "===== MTD ====="
+    cat /proc/mtd
+
+    echo "===== UBI ====="
+    ubinfo -a
+
+    echo "===== ENV CONFIG ====="
+    cat /etc/fw_env.config
+
+    echo "===== BOOT FLAGS ====="
+    be10000_read_boot_flags
+
+    echo "===== PROCESSES ====="
+    ps w
+
+    echo "===== NETWORK SERVICE ====="
+    ubus -t 3 call network.interface dump
+
+    echo "===== BOOTTRIAL STATE ====="
+    ls -l /tmp/be10000-*
+
+    echo "===== SYSTEM LOG ====="
+    logread
+
+    echo "===== END OF SNAPSHOT ====="
+}
+
+check_target() {
+    local flags active u
+
+    be10000_check_board || return 1
+    be10000_check_flash_layout || return 1
+
+    active="$(be10000_active_slot_cmdline)" || return 1
+    flags="$(be10000_read_boot_flags)" || return 1
+
+    set -f
+    set -- $flags
+    set +f
+
+    be10000_check_confirm_policy "$active" "$@" || return 1
+
+    IDX="$(be10000_mtd_index crash_syslog)" || return 1
+
+    be10000_check_mtd_attr "$IDX" name crash_syslog || return 1
+    be10000_check_mtd_attr "$IDX" size 262144 || return 1
+    be10000_check_mtd_attr "$IDX" erasesize 131072 || return 1
+    be10000_check_mtd_attr "$IDX" writesize 2048 || return 1
+    be10000_check_mtd_attr "$IDX" subpagesize 2048 || return 1
+    be10000_check_mtd_attr "$IDX" bad_blocks 0 || return 1
+    be10000_check_mtd_attr "$IDX" type nand || return 1
+
+    be10000_check_mtd_node "$IDX" || return 1
+
+    for u in /sys/class/ubi/ubi[0-9]*; do
+        [ -f "$u/mtd_num" ] || continue
+        [ "$(cat "$u/mtd_num")" != "$IDX" ] || return 1
+    done
+
+    DEV="/dev/mtd$IDX"
+}
+
+prepare_snapshot() {
+    local stage="$1"
+    local size hash header_size total
+
+    collect "$stage" > "$WORK/snapshot.txt" 2>&1
+
+    gzip -c "$WORK/snapshot.txt" \
+        > "$WORK/snapshot.gz" || return 1
+
+    size="$(wc -c < "$WORK/snapshot.gz")"
+    hash="$(sha256sum "$WORK/snapshot.gz")"
+    hash="${hash%% *}"
+
+    printf '%s\n' \
+        'BE10000-BOOTLOG' \
+        'VERSION=1' \
+        'BUILD=DEV-D-04' \
+        "STAGE=$stage" \
+        "GZIP_SIZE=$size" \
+        "GZIP_SHA256=$hash" \
+        'END_HEADER' > "$WORK/header"
+
+    header_size="$(wc -c < "$WORK/header")"
+    total=$((header_size + size))
+
+    [ "$total" -le 131072 ] || return 1
+
+    cat "$WORK/header" "$WORK/snapshot.gz" \
+        > "$WORK/block.bin" || return 1
+
+    dd if="$WORK/blank.bin" bs=1 \
+        count=$((131072 - total)) \
+        >> "$WORK/block.bin" 2>/dev/null || return 1
+
+    [ "$(wc -c < "$WORK/block.bin")" -eq 131072 ]
+}
+
+write_snapshot() {
+    local block="$1"
+    local stage="$2"
+    local offset
+
+    case "$block" in
+        0|1) ;;
+        *) return 1 ;;
+    esac
+
+    offset=$((block * 131072))
+
+    check_target || return 1
+
+    dd if="$DEV" of="$WORK/before.bin" \
+        bs=131072 skip="$block" count=1 \
+        2>/dev/null || return 1
+
+    cmp -s "$WORK/before.bin" "$WORK/blank.bin" ||
+        return 1
+
+    prepare_snapshot "$stage" || return 1
+
+    # Revalidate the target immediately before writing.
+    check_target || return 1
+
+    dd if="$DEV" of="$WORK/before.bin" \
+        bs=131072 skip="$block" count=1 \
+        2>/dev/null || return 1
+
+    cmp -s "$WORK/before.bin" "$WORK/blank.bin" ||
+        return 1
+
+    nandwrite -s "$offset" \
+        "$DEV" "$WORK/block.bin" || return 1
+
+    sync
+
+    dd if="$DEV" of="$WORK/after.bin" \
+        bs=131072 skip="$block" count=1 \
+        2>/dev/null || return 1
+
+    cmp -s "$WORK/block.bin" "$WORK/after.bin" ||
+        return 1
+
+    logger -t be10000-bootlog "verified snapshot $stage"
+
+    return 0
+}
+
+main() {
+    [ "$#" -eq 0 ] || return 1
+
+    check_target || return 1
+
+    # mkdir is a once-per-boot gate, not a persistent lock.
+    mkdir "$WORK" || return 1
+
+    dd if=/dev/zero bs=131072 count=1 2>/dev/null |
+        tr '\000' '\377' > "$WORK/blank.bin"
+
+    [ "$(wc -c < "$WORK/blank.bin")" -eq 131072 ] ||
+        return 1
+
+    write_snapshot 0 early || return 1
+
+    sleep 60
+
+    write_snapshot 1 network
+}
+
+main "$@"
