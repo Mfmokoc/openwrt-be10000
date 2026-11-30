@@ -134,6 +134,9 @@ check_target() {
         [ "$(cat "$u/mtd_num")" != "$IDX" ] || return 1
     done
 
+    [ "$(cat "/sys/class/mtd/mtd$IDX/flags")" = "0x400" ] ||
+        return 1
+
     DEV="/dev/mtd$IDX"
 }
 
@@ -207,7 +210,7 @@ write_snapshot() {
     cmp -s "$WORK/before.bin" "$WORK/blank.bin" ||
         return 1
 
-    nandwrite -s "$offset" \
+    nandwrite -N -k -s "$offset" \
         "$DEV" "$WORK/block.bin" || return 1
 
     sync
