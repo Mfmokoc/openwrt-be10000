@@ -73,7 +73,7 @@ be10000_active_slot_cmdline() {
 be10000_active_slot_env() {
     local slot
 
-    slot="$(fw_printenv -n flag_boot_rootfs)" || {
+    slot="$(fw_printenv --strict-config -n flag_boot_rootfs)" || {
         be10000_ab_error "cannot read flag_boot_rootfs"
         return 1
     }
@@ -705,7 +705,7 @@ be10000_read_boot_flags() {
     env="$(be10000_check_env_mtd)" || return 1
     be10000_check_mtd_node "$env" || return 1
 
-    raw="$(fw_printenv \
+    raw="$(fw_printenv --strict-config \
         flag_boot_rootfs \
         flag_last_success \
         flag_boot_success \
@@ -919,7 +919,7 @@ be10000_confirm_locked() (
         printf '%s\n' "confirmation in progress" > "$marker"
     ) || return 1
 
-    if ! fw_setenv --cas "$@"; then
+    if ! fw_setenv --strict-config --cas "$@"; then
         be10000_ab_error "CAS failed; automatic retry prohibited"
         return 1
     fi
