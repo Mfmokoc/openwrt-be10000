@@ -1,0 +1,15 @@
+Subject: nandwrite: abort on write errors in noskipbad mode
+
+Prevent automatic erase and relocation after EIO when noskipbad is requested.
+
+--- a/nand-utils/nandwrite.c
++++ b/nand-utils/nandwrite.c
+@@ -573,7 +573,7 @@
+ 		}
+ 
+ 		if (ret) {
+-			if (errno != EIO) {
++			if (noskipbad || errno != EIO) {
+ 				sys_errmsg("%s: MTD write failure", mtd_device);
+ 				goto closeall;
+ 			}
