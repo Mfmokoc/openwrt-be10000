@@ -1,0 +1,65 @@
+Subject: net: pcs: ipq9574: align QXGMII analog bring-up
+
+Experimental BE10000 QXGMII bring-up and diagnostics.
+Preserve the existing USXGMII configuration.
+
+--- a/drivers/net/pcs/pcs-qcom-ipq9574.c
++++ b/drivers/net/pcs/pcs-qcom-ipq9574.c
+@@ -251,6 +251,11 @@
+ 		return;
+ 	}
+ 
++	if (state->interface == PHY_INTERFACE_MODE_10G_QXGMII)
++		dev_info_ratelimited(qpcs->dev,
++			"QXGMII channel %d AN status=0x%08x\n",
++			index, val);
++
+ 	state->link = !!(val & XPCS_USXG_AN_LINK_STS);
+ 
+ 	if (!state->link)
+@@ -387,7 +392,8 @@
+ 			goto err_clk;
+ 	}
+ 
+-	if (interface == PHY_INTERFACE_MODE_USXGMII)
++	if (interface == PHY_INTERFACE_MODE_USXGMII ||
++	    interface == PHY_INTERFACE_MODE_10G_QXGMII)
+ 		misc2 = PCS_MISC2_MODE_USXGMII;
+ 
+ 	if (misc2) {
+@@ -399,7 +405,8 @@
+ 	}
+ 
+ 	/* Link detection is in-band; there is no SFP LOS input here */
+-	if (interface == PHY_INTERFACE_MODE_USXGMII) {
++	if (interface == PHY_INTERFACE_MODE_USXGMII ||
++	    interface == PHY_INTERFACE_MODE_10G_QXGMII) {
+ 		ret = regmap_update_bits(qpcs->regmap, PCS_LINK_DETECT,
+ 					 PCS_DETECT_LOS_FROM_SFP, 0);
+ 		if (ret)
+@@ -419,7 +426,8 @@
+ 	}
+ 
+ 	/* PCS PLL reset */
+-	if (interface == PHY_INTERFACE_MODE_USXGMII) {
++	if (interface == PHY_INTERFACE_MODE_USXGMII ||
++	    interface == PHY_INTERFACE_MODE_10G_QXGMII) {
+ 		/* Program the whole register: the analog enables must not
+ 		 * be left at their power-on state.
+ 		 */
+@@ -578,6 +586,15 @@
+ 			ret = regmap_set_bits(qpcs->regmap, XPCS_DIG_CTRL, XPCS_SOFT_RESET);
+ 			if (ret)
+ 				return ret;
++
++			ret = regmap_read_poll_timeout(qpcs->regmap,
++					XPCS_DIG_CTRL, val,
++					!(val & XPCS_SOFT_RESET),
++					1000, 100000);
++			if (ret)
++				dev_warn(qpcs->dev, "QXGMII XPCS reset timeout\n");
++			else
++				dev_info(qpcs->dev, "QXGMII XPCS reset complete\n");
+ 		}
+ 	}
+ 
