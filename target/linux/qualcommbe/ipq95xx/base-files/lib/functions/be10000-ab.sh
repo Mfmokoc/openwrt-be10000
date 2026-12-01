@@ -958,3 +958,142 @@ be10000_confirm_boot() {
 
     be10000_ab_locked be10000_confirm_locked
 }
+
+# Refresh the active boot counter after a healthy confirmed boot.
+# Never confirm a trial or change the inactive slot counter.
+# Called only while holding the BE10000 A/B lock.
+
+be10000_refresh_confirmed_locked() (
+    local active flags state topology
+    local boot last success ota tries1 tries2
+    local expected marker actual
+
+    set -f
+    umask 077
+
+    be10000_check_storage_state || return 1
+
+    for marker in \
+        /tmp/be10000-rollback-pending \
+        /tmp/.failsafe \
+        /tmp/failsafe
+    do
+        [ ! -e "$marker" ] || return 1
+        [ ! -L "$marker" ] || return 1
+    done
+
+    [ -z "${FAILSAFE:-}" ] || return 1
+    [ -z "${INITRAMFS:-}" ] || return 1
+
+    active="$(be10000_active_slot_cmdline)" || return 1
+    flags="$(be10000_read_boot_flags)" || return 1
+
+    set -- $flags
+    [ "$#" -eq 6 ] || return 1
+
+    boot="$1"
+    last="$2"
+    success="$3"
+    ota="$4"
+    tries1="$5"
+    tries2="$6"
+
+    state="$(be10000_classify_boot_state \
+        "$active" "$boot" "$last" "$success" "$ota")" ||
+        return 1
+
+    case "$state" in
+        trial|pending)
+            printf '%s\n' skipped
+            return 0
+            ;;
+        confirmed)
+            ;;
+        *)
+            return 1
+            ;;
+    esac
+
+    case "$active:$tries1:$tries2" in
+        0:0:*|1:*:0)
+            printf '%s\n' unchanged
+            return 0
+            ;;
+        0:1:*|1:*:1)
+            ;;
+        *)
+            be10000_ab_error "unexpected confirmed boot counter"
+            return 1
+            ;;
+    esac
+
+    # Initial implementation: verified internal NAND topology.
+    # External root modes require separate validation.
+
+    topology="$(be10000_check_boot_topology)" || return 1
+    [ "$topology" = "$active" ] || return 1
+
+    # Minimum runtime service checks.
+
+    pidof dropbear >/dev/null || return 1
+    pidof netifd >/dev/null || return 1
+    pidof ubusd >/dev/null || return 1
+
+    case "$active" in
+        0)
+            expected="$boot $last $success $ota 0 $tries2"
+
+            set -- \
+                flag_boot_rootfs "$boot" "$boot" \
+                flag_last_success "$last" "$last" \
+                flag_boot_success "$success" "$success" \
+                flag_ota_reboot "$ota" "$ota" \
+                flag_try_sys1_failed "$tries1" 0 \
+                flag_try_sys2_failed "$tries2" "$tries2"
+            ;;
+        1)
+            expected="$boot $last $success $ota $tries1 0"
+
+            set -- \
+                flag_boot_rootfs "$boot" "$boot" \
+                flag_last_success "$last" "$last" \
+                flag_boot_success "$success" "$success" \
+                flag_ota_reboot "$ota" "$ota" \
+                flag_try_sys1_failed "$tries1" "$tries1" \
+                flag_try_sys2_failed "$tries2" 0
+            ;;
+        *)
+            return 1
+            ;;
+    esac
+
+    marker="$(be10000_storage_marker_path)" || return 1
+    [ -n "$marker" ] || return 1
+
+    (
+        set -C
+        printf '%s\n' "counter refresh in progress" > "$marker"
+    ) || return 1
+
+    if ! fw_setenv --strict-config --cas "$@"; then
+        be10000_ab_error "counter CAS failed; retry prohibited"
+        return 1
+    fi
+
+    actual="$(be10000_read_boot_flags)" || return 1
+
+    [ "$actual" = "$expected" ] || {
+        be10000_ab_error "counter ENV readback mismatch"
+        return 1
+    }
+
+    rm -f "$marker" || return 1
+
+    printf '%s\n' refreshed
+)
+
+be10000_refresh_confirmed_boot() {
+    [ "$#" -eq 0 ] || return 1
+
+    be10000_ab_locked be10000_refresh_confirmed_locked
+}

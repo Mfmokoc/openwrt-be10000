@@ -1,0 +1,21 @@
+#!/bin/sh /etc/rc.common
+# SPDX-License-Identifier: GPL-2.0-only
+
+START=99
+
+boot() {
+    local result
+
+    [ "$(cat /tmp/sysinfo/board_name 2>/dev/null)" = \
+        "xiaomi,be10000" ] || return 0
+
+    . /lib/functions/be10000-ab.sh || return 1
+
+    if result="$(be10000_refresh_confirmed_boot)"; then
+        logger -t be10000-boothealth "$result"
+    else
+        logger -t be10000-boothealth \
+            "counter refresh refused or failed; no automatic retry"
+        return 1
+    fi
+}
