@@ -1,0 +1,36 @@
+Subject: net: phy: qca8084: forward PHY link state to XPCS
+
+Adapt the PHY link forwarding part of VIKINGYFY
+0385-01-net-phy-qca8386-pcs-link-state.patch.
+Donor commit: 20f5b27b2bf0c3314ba62914335fdf092bcd5dd4
+
+Enable PHY mode control on all four QXGMII channels.
+
+--- a/drivers/net/phy/qcom/qca8084_serdes.c
++++ b/drivers/net/phy/qcom/qca8084_serdes.c
+@@ -110,6 +110,9 @@
+ #define PCS_SPEED_100				BIT(13)
+ #define PCS_SPEED_10				0
+ 
++#define MII_DIG_CONTROL1			0x8000
++#define MII_PHY_MODE_CONTROL_EN		BIT(0)
++
+ #define DIG_CONTROL2				0x8001
+ #define MII_BIT_CONTROL				BIT(8)
+ #define TX_CONFIG				BIT(3)
+@@ -502,6 +505,15 @@
+ 					 TX_IPG_CHECK_DISABLE);
+ 		if (ret)
+ 			return ret;
++
++		/* Forward the PHY link state to this XPCS channel. */
++		ret = mdiodev_c45_modify(xpcs_mdiodev,
++					 qca8084_xpcs_ch_mmd[i],
++					 MII_DIG_CONTROL1,
++					 MII_PHY_MODE_CONTROL_EN,
++					 MII_PHY_MODE_CONTROL_EN);
++		if (ret)
++			return ret;
+ 	}
+ 
+ 	/* Check EEE capability supported or not */
