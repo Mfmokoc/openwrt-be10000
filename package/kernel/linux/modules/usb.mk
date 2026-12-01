@@ -582,7 +582,8 @@ define KernelPackage/usb-dwc3-qcom
   DEPENDS:=@(TARGET_ipq40xx||TARGET_ipq806x||TARGET_qualcommax||TARGET_qualcommbe) +kmod-usb-dwc3
   KCONFIG:= CONFIG_USB_DWC3_QCOM
   FILES:= $(LINUX_DIR)/drivers/usb/dwc3/dwc3-qcom.ko
-  AUTOLOAD:=$(call AutoLoad,53,dwc3-qcom,1)
+  FILES+=$(if $(filter 6.18,$(KERNEL_PATCHVER)),$(LINUX_DIR)/drivers/usb/dwc3/dwc3-qcom-legacy.ko)
+  AUTOLOAD:=$(call AutoLoad,53,dwc3-qcom $(if $(filter 6.18,$(KERNEL_PATCHVER)),dwc3-qcom-legacy),1)
   $(call AddDepends/usb)
 endef
 
