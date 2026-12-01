@@ -1,2 +1,20 @@
-[ ! -f /etc/config/fstab ] && ( block detect > /etc/config/fstab )
+[ -f /etc/config/fstab ] && exit 0
+
+case "$(cat /tmp/sysinfo/board_name 2>/dev/null)" in
+    xiaomi,be10000)
+        cat > /etc/config/fstab <<'EOF'
+config global
+    option anon_swap '0'
+    option anon_mount '0'
+    option auto_swap '0'
+    option auto_mount '1'
+    option delay_root '5'
+    option check_fs '0'
+EOF
+        ;;
+    *)
+        block detect > /etc/config/fstab
+        ;;
+esac
+
 exit 0
