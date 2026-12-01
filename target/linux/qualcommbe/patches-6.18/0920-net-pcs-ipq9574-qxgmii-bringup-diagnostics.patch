@@ -5,18 +5,6 @@ Preserve the existing USXGMII configuration.
 
 --- a/drivers/net/pcs/pcs-qcom-ipq9574.c
 +++ b/drivers/net/pcs/pcs-qcom-ipq9574.c
-@@ -251,6 +251,11 @@
- 		return;
- 	}
- 
-+	if (state->interface == PHY_INTERFACE_MODE_10G_QXGMII)
-+		dev_info_ratelimited(qpcs->dev,
-+			"QXGMII channel %d AN status=0x%08x\n",
-+			index, val);
-+
- 	state->link = !!(val & XPCS_USXG_AN_LINK_STS);
- 
- 	if (!state->link)
 @@ -387,7 +392,8 @@
  			goto err_clk;
  	}

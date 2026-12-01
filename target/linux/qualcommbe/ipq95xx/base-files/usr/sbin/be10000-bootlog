@@ -10,7 +10,7 @@ umask 077
 WORK=/tmp/be10000-bootlog
 
 collect() {
-    echo "===== BE10000 DEV-D-04 ====="
+    echo "===== BE10000 DEV-E-01 ====="
     echo "STAGE=$1"
 
     echo "===== KERNEL ====="
@@ -156,7 +156,7 @@ prepare_snapshot() {
     printf '%s\n' \
         'BE10000-BOOTLOG' \
         'VERSION=1' \
-        'BUILD=DEV-D-04' \
+        'BUILD=DEV-E-01' \
         "STAGE=$stage" \
         "GZIP_SIZE=$size" \
         "GZIP_SHA256=$hash" \
