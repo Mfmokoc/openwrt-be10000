@@ -70,6 +70,7 @@ define Device/xiaomi_be10000
 	PAGESIZE := 2048
 	DEVICE_PACKAGES := kmod-phy-aquantia kmod-sfp \
 		kmod-usb-storage uboot-envtools \
+		ipq-wifi-xiaomi_be10000 ath12k-firmware-qcn9274 \
 		-wpad-basic-mbedtls
 endef
 TARGET_DEVICES += xiaomi_be10000
