@@ -220,8 +220,11 @@ be10000_check_flash_layout() {
 
 # Read-only UBI topology checks.
 
-be10000_ubi_devices() {
-    local d id
+be10000_ubi_devices() (
+    local d id found=0
+
+    # Enumeration must work even when the caller uses set -f.
+    set +f
 
     [ -d /sys/class/ubi ] || return 1
 
@@ -235,8 +238,11 @@ be10000_ubi_devices() {
         esac
 
         printf '%s\n' "$id"
+        found=1
     done
-}
+
+    [ "$found" -eq 1 ]
+)
 
 be10000_ubi_mtd() {
     case "$1" in
