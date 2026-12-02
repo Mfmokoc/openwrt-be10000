@@ -64,7 +64,7 @@ wifi_detect_notice() {
 	exit 1
 }
 
-wifi_config() {
+wifi_config_generate() {
 	ucode /usr/share/hostap/wifi-detect.uc
 	[ ! -f /etc/config/wireless ] && touch /etc/config/wireless
 	ucode /lib/wifi/mac80211.uc | uci -q batch
@@ -78,6 +78,29 @@ wifi_config() {
 	); done
 }
 
+
+wifi_config() (
+	local mode="$1"
+	local before after
+
+	case "$mode" in
+		""|--hotplug) ;;
+		*) return 1 ;;
+	esac
+
+	before="$(uci -q export wireless 2>/dev/null)"
+
+	wifi_config_generate || return 1
+
+	after="$(uci -q export wireless 2>/dev/null)"
+
+	if [ "$mode" = "--hotplug" ] && [ "$before" != "$after" ]; then
+		ubus call service event '{"type":"config.change","data":{"package":"wireless"}}' || return 1
+	fi
+
+	return 0
+)
+
 DEVICES=
 DRIVERS=
 include /lib/wifi
@@ -85,7 +108,7 @@ include /lib/wifi
 case "$1" in
 	down) wifi_updown "disable" "$2";;
 	detect) wifi_detect_notice ;;
-	config) wifi_config ;;
+	config) wifi_config "$2" ;;
 	status) ubus_wifi_cmd "status" "$2";;
 	isup) wifi_isup "$2"; exit $?;;
 	reload) wifi_reload "$2";;
