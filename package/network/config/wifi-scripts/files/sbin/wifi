@@ -65,9 +65,33 @@ wifi_detect_notice() {
 }
 
 wifi_config_generate() {
-	ucode /usr/share/hostap/wifi-detect.uc
-	[ ! -f /etc/config/wireless ] && touch /etc/config/wireless
-	ucode /lib/wifi/mac80211.uc | uci -q batch
+	local batch changes
+
+	changes="$(uci -q changes wireless)" || {
+		[ ! -f /etc/config/wireless ] || return 1
+	}
+
+	if [ -n "$changes" ]; then
+		logger -t wifi-config "Pending wireless UCI changes; detection skipped"
+		return 0
+	fi
+
+	ucode /usr/share/hostap/wifi-detect.uc || return 1
+
+	[ -f /etc/config/wireless ] || touch /etc/config/wireless || return 1
+
+	batch="$(ucode /lib/wifi/mac80211.uc)" || return 1
+
+	changes="$(uci -q changes wireless)" || return 1
+
+	if [ -n "$changes" ]; then
+		logger -t wifi-config "Wireless configuration changed during detection; generation skipped"
+		return 0
+	fi
+
+	if [ -n "$batch" ]; then
+		printf '%s\\n' "$batch" | uci -q batch || return 1
+	fi
 
 	for driver in $DRIVERS; do (
 		if eval "type detect_$driver" 2>/dev/null >/dev/null; then
@@ -87,6 +111,10 @@ wifi_config() (
 		""|--hotplug) ;;
 		*) return 1 ;;
 	esac
+
+	mkdir -p /var/lock || return 1
+	exec 9>/var/lock/wifi-config.lock || return 1
+	flock -x 9 || return 1
 
 	before="$(uci -q export wireless 2>/dev/null)"
 
