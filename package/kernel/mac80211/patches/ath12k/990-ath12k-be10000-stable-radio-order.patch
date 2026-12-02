@@ -1,0 +1,113 @@
+Subject: [PATCH] wifi: ath12k: stabilize Xiaomi BE10000 radio order
+
+The three QCN9274 devices can probe in different orders, resulting
+in unstable wiphy parent paths and mac80211 radio indices.
+
+Use the existing DT board IDs to order the temporary pdev map
+before hardware allocation. Preserve internal device IDs, WSI
+indices and firmware hardware link IDs.
+
+Limit the change to the Xiaomi BE10000 three-radio topology.
+
+---
+--- a/drivers/net/wireless/ath/ath12k/mac.c
++++ b/drivers/net/wireless/ath/ath12k/mac.c
+@@ -7,6 +7,7 @@
+ #include <net/mac80211.h>
+ #include <net/cfg80211.h>
+ #include <linux/etherdevice.h>
++#include <linux/of.h>
+ 
+ #include "mac.h"
+ #include "core.h"
+@@ -14433,6 +14434,80 @@
+ 	ab->free_vdev_map = (1LL << total_vdev) - 1;
+ }
+ 
++/*
++ * BE10000 has three single-radio QCN9274 devices.
++ * Keep the mac80211 radio order independent of PCI probe order.
++ *
++ * Only reorder the temporary pdev map. Device IDs, WSI indices
++ * and firmware hardware link IDs must remain unchanged.
++ */
++static void
++ath12k_mac_be10000_order_radios(struct ath12k_hw_group *ag,
++                               struct ath12k_pdev_map *map,
++                               u8 num_radios)
++{
++	struct ath12k_pdev_map ordered[3];
++	unsigned long seen = 0;
++	struct ath12k_base *ab;
++	u32 board_id;
++	int i, index;
++
++	if (!of_machine_is_compatible("xiaomi,be10000"))
++		return;
++
++	if (ag->num_devices != 3 || num_radios != 3)
++		return;
++
++	for (i = 0; i < num_radios; i++) {
++		ab = map[i].ab;
++
++		if (!ab || !ab->dev->of_node ||
++		    ab->hw_rev != ATH12K_HW_QCN9274_HW20 ||
++		    ab->num_radios != 1 || map[i].pdev_idx != 0)
++			goto invalid;
++
++		if (of_property_read_u32(ab->dev->of_node,
++					 "qcom,board-id", &board_id))
++			goto invalid;
++
++		switch (board_id) {
++		case 1:
++			index = 0;
++			break;
++		case 4:
++			index = 1;
++			break;
++		case 2:
++			index = 2;
++			break;
++		default:
++			goto invalid;
++		}
++
++		if (seen & BIT(index))
++			goto invalid;
++
++		ordered[index] = map[i];
++		seen |= BIT(index);
++	}
++
++	if (seen != GENMASK(2, 0))
++		goto invalid;
++
++	memcpy(map, ordered, sizeof(ordered));
++
++	for (i = 0; i < num_radios; i++) {
++		ab = map[i].ab;
++		ath12k_info(ab, "BE10000 stable radio index %d\n", i);
++	}
++
++	return;
++
++invalid:
++	ath12k_warn(map[0].ab,
++		    "BE10000 unexpected radio topology, preserving probe order\n");
++}
++
+ int ath12k_mac_allocate(struct ath12k_hw_group *ag)
+ {
+ 	struct ath12k_pdev_map pdev_map[ATH12K_GROUP_MAX_RADIO];
+@@ -14494,6 +14569,9 @@
+ 			}
+ 		}
+ 
++		ath12k_mac_be10000_order_radios(ag, pdev_map,
++						radio_per_hw);
++
+ 		ab = pdev_map->ab;
+ 
+ 		ah = ath12k_mac_hw_allocate(ag, pdev_map, radio_per_hw);
