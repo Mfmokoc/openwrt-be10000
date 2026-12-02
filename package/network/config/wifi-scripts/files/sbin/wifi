@@ -23,15 +23,18 @@ ubus_wifi_cmd() {
 
 wifi_isup() {
 	local dev="$1"
+	local status devices device up
 
-	json_load "$(ubus_wifi_cmd "status" "$dev")"
+	status="$(ubus_wifi_cmd "status" "$dev")" || return 1
+	json_load "$status" || return 1
 	json_get_keys devices
+	[ -n "$devices" ] || return 1
 
 	for device in $devices; do
-		json_select "$device"
-			json_get_var up up
-			[ $up -eq 0 ] && return 1
-		json_select ..
+		json_select "$device" || return 1
+		json_get_var up up
+		[ "$up" = "1" ] || return 1
+		json_select .. || return 1
 	done
 
 	return 0
