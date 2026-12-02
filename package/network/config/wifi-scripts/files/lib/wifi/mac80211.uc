@@ -6,6 +6,7 @@ const bands_order = [ "60G", "6G", "5G", "2G" ];
 const htmode_order = [ "EHT", "HE", "VHT", "HT" ];
 
 let board = json(readfile("/etc/board.json"));
+let be10000 = trim(readfile("/tmp/sysinfo/board_name") ?? "") == "xiaomi,be10000";
 if (!board.wlan)
 	exit(0);
 
@@ -38,7 +39,7 @@ for (let phy_name, phy in board.wlan) {
 
 	let radios = length(info.radios) > 0 ? info.radios : [{ bands: info.bands }];
 	for (let radio in radios) {
-		while (config[`radio${idx}`])
+		while (config[`radio${idx}`] || config[`default_radio${idx}`])
 			idx++;
 		let name = "radio" + idx;
 
@@ -112,7 +113,7 @@ set ${si}.mode='ap'
 set ${si}.ssid='${defaults?.ssid || "OpenWrt"}'
 set ${si}.encryption='${defaults?.encryption || encryption}'
 set ${si}.key='${defaults?.key || ""}'
-set ${si}.disabled='${defaults ? 0 : 1}'
+set ${si}.disabled='${be10000 ? 1 : (defaults ? 0 : 1)}'
 
 `);
 		config[name] = {};
