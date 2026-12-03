@@ -73,7 +73,7 @@ wifi_config_generate() {
 
 	if [ -n "$changes" ]; then
 		logger -t wifi-config "Pending wireless UCI changes; detection skipped"
-		return 0
+		return 75
 	fi
 
 	ucode /usr/share/hostap/wifi-detect.uc || return 1
@@ -84,7 +84,7 @@ wifi_config_generate() {
 
 	if [ -n "$changes" ]; then
 		logger -t wifi-config "Wireless configuration changed during detection; generation skipped"
-		return 0
+		return 75
 	fi
 
 	ucode /lib/wifi/mac80211.uc || rc=$?

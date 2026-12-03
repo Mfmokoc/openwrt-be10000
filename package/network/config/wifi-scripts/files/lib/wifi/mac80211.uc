@@ -1,5 +1,5 @@
 #!/usr/bin/env ucode
-import { readfile, stat, glob, open } from "fs";
+import { readfile, stat, glob, open, unlink } from "fs";
 import * as uci from 'uci';
 
 const bands_order = [ "60G", "6G", "5G", "2G" ];
@@ -20,6 +20,29 @@ if (!board.wlan)
 
 let idx = 0;
 let commit;
+let created_ap = {};
+
+function trace(message) {
+	if (!be10000)
+		return;
+
+	let line = `BE10000-WIFI-GEN: ${message}\n`;
+
+	warn(line);
+
+}
+
+function trace_disabled(value) {
+	if (value == null)
+		return "missing";
+	if (value == "0")
+		return "0";
+	if (value == "1")
+		return "1";
+	return "other";
+}
+
+trace("DEV-H-07-R1 generator entered");
 
 const wireless_path = "/etc/config/wireless";
 const notify_path = "/var/run/wifi-config.notify";
@@ -149,6 +172,7 @@ for (let phy_name, phy in board.wlan) {
 
 		set_section(name, "wifi-device", {
 			type: "mac80211",
+			disabled: be10000 ? "1" : null,
 			...id,
 			radio: length(info.radios) > 0 ? radio.index : null,
 			band: band_name,
@@ -158,6 +182,10 @@ for (let phy_name, phy in board.wlan) {
 			num_global_macaddr: num_global_macaddr || ""
 		});
 
+		let ap_disabled = be10000 ? 1 : (defaults ? 0 : 1);
+
+		trace(`create ${iface}: radio=${name} disabled=${ap_disabled}`);
+
 		set_section(iface, "wifi-iface", {
 			device: name,
 			network: "lan",
@@ -165,8 +193,19 @@ for (let phy_name, phy in board.wlan) {
 			ssid: defaults?.ssid || "OpenWrt",
 			encryption: defaults?.encryption || encryption,
 			key: defaults?.key || "",
-			disabled: be10000 ? 1 : (defaults ? 0 : 1)
+			disabled: ap_disabled
 		});
+
+		if (be10000) {
+			let actual = cfg.get("wireless", iface, "disabled");
+
+			trace(`cursor ${iface}: disabled=${trace_disabled(actual)}`);
+
+			if (actual != "1")
+				die(`Unsafe generated AP configuration: ${iface}`);
+
+			created_ap[iface] = true;
+		}
 
 		config[name] = {};
 		commit = true;
@@ -180,10 +219,35 @@ if (commit) {
 	if (readfile(wireless_path) != original)
 		exit(75);
 
-	let marker = open(notify_path, "a");
-	if (!marker || !marker.close())
+	let previously_pending = stat(notify_path);
+
+	if (!previously_pending && !open(notify_path, "a")?.close())
 		die("Cannot record pending wireless notification");
 
-	if (!cfg.commit("wireless"))
+	if (!cfg.commit("wireless")) {
+		if (!previously_pending)
+			unlink(notify_path);
 		die("Cannot commit newly discovered radios");
+	}
+
+	if (be10000) {
+		let verify = uci.cursor();
+
+		if (!verify)
+			die("Cannot create verification UCI cursor");
+
+		if (verify.get_all(wireless_path) == null)
+			die("Cannot reload committed wireless configuration");
+
+		for (let iface in created_ap) {
+			let actual = verify.get("wireless", iface, "disabled");
+
+			trace(`committed ${iface}: disabled=${trace_disabled(actual)}`);
+
+			if (actual != "1")
+				die(`Unsafe committed AP configuration: ${iface}`);
+		}
+
+		trace("new AP configuration verified");
+	}
 }

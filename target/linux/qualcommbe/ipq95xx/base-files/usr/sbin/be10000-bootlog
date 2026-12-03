@@ -10,7 +10,7 @@ umask 077
 WORK=/tmp/be10000-bootlog
 
 collect() {
-    echo "===== BE10000 DEV-E-01 ====="
+    echo "===== BE10000 DEV-H-07-R1 ====="
     echo "STAGE=$1"
 
     echo "===== KERNEL ====="
@@ -69,8 +69,8 @@ collect() {
     done
 
     echo "===== NETWORK CONFIG ====="
-    uci show network
-    cat /etc/board.json
+    uci -q show network 2>/dev/null |
+        grep -E "^network\.[a-zA-Z0-9_]+=(interface|device)$|^network\.[a-zA-Z0-9_]+\.proto='(static|dhcp|dhcpv6|pppoe|none)'$"
 
     echo "===== MOUNTS ====="
     cat /proc/mounts
@@ -88,17 +88,65 @@ collect() {
     be10000_read_boot_flags
 
     echo "===== PROCESSES ====="
-    ps w
+    cat /proc/loadavg
 
     echo "===== NETWORK SERVICE ====="
-    ubus -t 3 call network.interface dump
+    ubus -t 3 list 'network.interface.*' 2>/dev/null
+
+    echo "===== WIRELESS UCI STATE ====="
+    uci -q show wireless 2>/dev/null |
+        grep -E "^wireless\.[a-zA-Z0-9_]+=(wifi-device|wifi-iface)$|^wireless\.[a-zA-Z0-9_]+\.disabled='[01]'$"
+
+    echo "===== WIRELESS SAVED STATE ====="
+    ucode -e '
+        import * as uci from "uci";
+        let cfg = uci.cursor();
+        let data = cfg?.get_all("/etc/config/wireless");
+        if (data == null) {
+            print("unavailable\n");
+            exit(0);
+        }
+        for (let name, section in data) {
+            let t = section[".type"];
+            if (t != "wifi-device" && t != "wifi-iface")
+                continue;
+            let d = section.disabled;
+            print(name, " ", t, " disabled=",
+                d == null ? "missing" :
+                d == "1" ? "1" :
+                d == "0" ? "0" : "other", "\n");
+        }
+    ' 2>/dev/null
+
+    echo "===== WIRELESS PENDING STATE ====="
+    for P in /tmp/.uci/wireless /var/run/rpcd/uci-*/wireless; do
+        [ -s "$P" ] || continue
+        echo "pending wireless delta: $(wc -c < "$P") bytes"
+    done
+
+    echo "===== NETIFD WIRELESS STATE ====="
+    WSTATUS="$(ubus -t 3 call network.wireless status 2>/dev/null)"
+    if [ -n "$WSTATUS" ]; then
+        for FIELD in up pending disabled autostart retry_setup_failed; do
+            echo "--- $FIELD ---"
+            printf '%s\n' "$WSTATUS" |
+                jsonfilter -e "@[*].$FIELD" 2>/dev/null
+        done
+    fi
+
+    echo "===== HOSTAPD STATE ====="
+    for OBJ in $(ubus -t 3 list 'hostapd.*' 2>/dev/null); do
+        echo "--- $OBJ ---"
+        ubus -t 3 call "$OBJ" get_status 2>/dev/null |
+            jsonfilter -e '@.status' 2>/dev/null
+    done
 
     echo "===== BOOTTRIAL STATE ====="
     ls -l /tmp/be10000-*
 
     echo "===== SYSTEM LOG ====="
-    logread
-
+    logread 2>/dev/null |
+        grep -E 'BE10000-WIFI-GEN: (DEV-H-07-R1 generator entered|new AP configuration verified|create default_radio[0-9]+: radio=radio[0-9]+ disabled=1|(cursor|committed) default_radio[0-9]+: disabled=(0|1|missing|other))$'
     echo "===== END OF SNAPSHOT ====="
 }
 
@@ -156,7 +204,7 @@ prepare_snapshot() {
     printf '%s\n' \
         'BE10000-BOOTLOG' \
         'VERSION=1' \
-        'BUILD=DEV-E-01' \
+        'BUILD=DEV-H-07-R1' \
         "STAGE=$stage" \
         "GZIP_SIZE=$size" \
         "GZIP_SHA256=$hash" \
