@@ -1,6 +1,7 @@
 #!/usr/bin/env ucode
 import { readfile, stat, glob, open, unlink } from "fs";
 import * as uci from 'uci';
+import { maximum_channel_plan } from "wifi.channels";
 
 const bands_order = [ "60G", "6G", "5G", "2G" ];
 const htmode_order = [ "EHT", "HE", "VHT", "HT" ];
@@ -42,7 +43,7 @@ function trace_disabled(value) {
 	return "other";
 }
 
-trace("DEV-H-07-R1 generator entered");
+trace("DEV-H-07-R2 generator entered");
 
 const wireless_path = "/etc/config/wireless";
 const notify_path = "/var/run/wifi-config.notify";
@@ -139,6 +140,28 @@ for (let phy_name, phy in board.wlan) {
 			htmode += width;
 		else
 			htmode = "NOHT";
+
+		if (be10000 && band_name in [ "2G", "5G" ]) {
+			let modes = filter(band.modes ?? [], (mode) => {
+				let m = match(mode, /^(EHT|HE|VHT|HT)(20|40|80)$/);
+				return m && int(m[2]) <= width;
+			});
+
+			let plan = maximum_channel_plan(
+				modes,
+				rband.ap_channel_blocks ?? {},
+				{ acs_exclude_dfs: true },
+				true
+			);
+
+			if (plan) {
+				channel = plan.channels[0];
+				htmode = plan.htmode;
+			} else {
+				channel = "auto";
+				htmode = replace(htmode, /[0-9]+$/, "20");
+			}
+		}
 
 		if (!phy.path)
 			continue;

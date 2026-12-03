@@ -2,7 +2,10 @@
 'use strict';
 import { readfile, writefile, realpath, glob, basename, unlink, open, rename } from "fs";
 import { is_equal } from "/usr/share/hostap/common.uc";
+import { usable_channel_blocks } from "wifi.channels";
 let nl = require("nl80211");
+
+let be10000 = trim(readfile("/tmp/sysinfo/board_name") ?? "") == "xiaomi,be10000";
 
 let board_file = "/etc/board.json";
 let prev_board_data = json(readfile(board_file));
@@ -197,6 +200,13 @@ function wiphy_detect() {
 
 				let radio_band = {};
 				radio.bands[band_name] = radio_band;
+
+				if (be10000 && band_name in [ "2G", "5G" ]) {
+					let width = band_name == "2G" ? 20 : min(band_info.max_width, 80);
+					radio_band.ap_channel_blocks = usable_channel_blocks(
+						band_name, freq_match, width, radio.freq_ranges
+					);
+				}
 
 				freq_match = filter(freq_match,
 					(freq) => !freq.disabled
