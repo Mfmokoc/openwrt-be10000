@@ -1,6 +1,6 @@
 #!/bin/sh
 
-[ "${ACTION}" = "add" ] && [ -f /etc/board.json ] && {
+[ "${ACTION}" = "add" ] && [ -f /etc/board.json ] && (
 	/sbin/wifi config --hotplug || exit 1
 	ubus call network.wireless retry
-}
+)

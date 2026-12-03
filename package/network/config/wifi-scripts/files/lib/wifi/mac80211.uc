@@ -1,11 +1,19 @@
 #!/usr/bin/env ucode
-import { readfile } from "fs";
+import { readfile, stat, glob, open } from "fs";
 import * as uci from 'uci';
 
 const bands_order = [ "60G", "6G", "5G", "2G" ];
 const htmode_order = [ "EHT", "HE", "VHT", "HT" ];
 
-let board = json(readfile("/etc/board.json"));
+let board;
+try {
+	board = json(readfile("/etc/board.json") ?? "");
+} catch (e) {
+	exit(0);
+}
+
+if (type(board) != "object")
+	exit(0);
 let be10000 = trim(readfile("/tmp/sysinfo/board_name") ?? "") == "xiaomi,be10000";
 if (!board.wlan)
 	exit(0);
@@ -13,7 +21,51 @@ if (!board.wlan)
 let idx = 0;
 let commit;
 
-let config = uci.cursor().get_all("wireless") ?? {};
+const wireless_path = "/etc/config/wireless";
+const notify_path = "/var/run/wifi-config.notify";
+
+function pending_wireless_changes() {
+	if (stat("/tmp/.uci/wireless")?.size)
+		return true;
+
+	for (let path in glob("/var/run/rpcd/uci-*/wireless") ?? []) {
+		if (stat(path)?.size)
+			return true;
+	}
+
+	if (length(glob("/var/run/rpcd/snapshot-files/*") ?? []))
+		return true;
+
+	if (length(glob("/var/run/rpcd/snapshot-delta/*") ?? []))
+		return true;
+
+	return false;
+}
+
+if (pending_wireless_changes())
+	exit(75);
+let original = readfile(wireless_path);
+if (original == null)
+	die("Cannot read wireless configuration");
+
+let cfg = uci.cursor();
+if (!cfg)
+	die("Cannot create UCI cursor");
+
+let config = cfg.get_all(wireless_path);
+if (config == null)
+	die("Cannot load wireless configuration");
+
+function set_section(name, section_type, options) {
+	if (!cfg.set("wireless", name, section_type))
+		die(`Cannot create wireless.${name}`);
+
+	for (let key, value in options) {
+		if (value != null &&
+		    !cfg.set("wireless", name, key, "" + value))
+			die(`Cannot set wireless.${name}.${key}`);
+	}
+}
 
 function radio_exists(path, macaddr, phy, radio) {
 	for (let name, s in config) {
@@ -43,8 +95,7 @@ for (let phy_name, phy in board.wlan) {
 			idx++;
 		let name = "radio" + idx;
 
-		let s = "wireless." + name;
-		let si = "wireless.default_" + name;
+		let iface = "default_" + name;
 
 		let band_name = filter(bands_order, (b) => radio.bands[b])[0];
 		if (!band_name)
@@ -69,13 +120,15 @@ for (let phy_name, phy in board.wlan) {
 		if (!phy.path)
 			continue;
 
-		let macaddr = trim(readfile(`/sys/class/ieee80211/${phy_name}/macaddress`));
+		let macaddr = trim(readfile(`/sys/class/ieee80211/${phy_name}/macaddress`) ?? "");
+		if (!macaddr)
+			continue;
 		if (radio_exists(phy.path, macaddr, phy_name, radio.index))
 			continue;
 
-		let id = `phy='${phy_name}'`;
-		if (match(phy_name, /^phy[0-9]/))
-			id = `path='${phy.path}'`;
+		let id = match(phy_name, /^phy[0-9]/)
+			? { path: phy.path }
+			: { phy: phy_name };
 
 		band_name = lc(band_name);
 
@@ -94,32 +147,43 @@ for (let phy_name, phy in board.wlan) {
 			num_global_macaddr = board.wlan.defaults.ssids?.[band_name]?.mac_count;
 		}
 
-		if (length(info.radios) > 0)
-			id += `\nset ${s}.radio='${radio.index}'`;
+		set_section(name, "wifi-device", {
+			type: "mac80211",
+			...id,
+			radio: length(info.radios) > 0 ? radio.index : null,
+			band: band_name,
+			channel,
+			htmode,
+			country: country || "",
+			num_global_macaddr: num_global_macaddr || ""
+		});
 
-		print(`set ${s}=wifi-device
-set ${s}.type='mac80211'
-set ${s}.${id}
-set ${s}.band='${band_name}'
-set ${s}.channel='${channel}'
-set ${s}.htmode='${htmode}'
-set ${s}.country='${country || ''}'
-set ${s}.num_global_macaddr='${num_global_macaddr || ''}'
+		set_section(iface, "wifi-iface", {
+			device: name,
+			network: "lan",
+			mode: "ap",
+			ssid: defaults?.ssid || "OpenWrt",
+			encryption: defaults?.encryption || encryption,
+			key: defaults?.key || "",
+			disabled: be10000 ? 1 : (defaults ? 0 : 1)
+		});
 
-set ${si}=wifi-iface
-set ${si}.device='${name}'
-set ${si}.network='lan'
-set ${si}.mode='ap'
-set ${si}.ssid='${defaults?.ssid || "OpenWrt"}'
-set ${si}.encryption='${defaults?.encryption || encryption}'
-set ${si}.key='${defaults?.key || ""}'
-set ${si}.disabled='${be10000 ? 1 : (defaults ? 0 : 1)}'
-
-`);
 		config[name] = {};
 		commit = true;
 	}
 }
 
-if (commit)
-	print("commit wireless\n");
+if (commit) {
+	if (pending_wireless_changes())
+		exit(75);
+
+	if (readfile(wireless_path) != original)
+		exit(75);
+
+	let marker = open(notify_path, "a");
+	if (!marker || !marker.close())
+		die("Cannot record pending wireless notification");
+
+	if (!cfg.commit("wireless"))
+		die("Cannot commit newly discovered radios");
+}

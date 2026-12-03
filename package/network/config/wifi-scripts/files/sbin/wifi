@@ -32,7 +32,7 @@ wifi_isup() {
 
 	for device in $devices; do
 		json_select "$device" || return 1
-		json_get_var up up
+		json_get_var up up || return 1
 		[ "$up" = "1" ] || return 1
 		json_select .. || return 1
 	done
@@ -65,7 +65,7 @@ wifi_detect_notice() {
 }
 
 wifi_config_generate() {
-	local batch changes
+	local changes rc=0
 
 	changes="$(uci -q changes wireless)" || {
 		[ ! -f /etc/config/wireless ] || return 1
@@ -80,8 +80,6 @@ wifi_config_generate() {
 
 	[ -f /etc/config/wireless ] || touch /etc/config/wireless || return 1
 
-	batch="$(ucode /lib/wifi/mac80211.uc)" || return 1
-
 	changes="$(uci -q changes wireless)" || return 1
 
 	if [ -n "$changes" ]; then
@@ -89,9 +87,16 @@ wifi_config_generate() {
 		return 0
 	fi
 
-	if [ -n "$batch" ]; then
-		printf '%s\n' "$batch" | uci -q batch || return 1
-	fi
+	ucode /lib/wifi/mac80211.uc || rc=$?
+
+	case "$rc" in
+		0) ;;
+		75)
+			logger -t wifi-config "Wireless configuration busy; detection deferred"
+			return 75
+			;;
+		*) return "$rc" ;;
+	esac
 
 	for driver in $DRIVERS; do (
 		if eval "type detect_$driver" 2>/dev/null >/dev/null; then
@@ -105,7 +110,7 @@ wifi_config_generate() {
 
 wifi_config() (
 	local mode="$1"
-	local before after
+	local rc=0
 
 	case "$mode" in
 		""|--hotplug) ;;
@@ -116,14 +121,21 @@ wifi_config() (
 	exec 9>/var/lock/wifi-config.lock || return 1
 	flock -x 9 || return 1
 
-	before="$(uci -q export wireless 2>/dev/null)"
+	wifi_config_generate || rc=$?
 
-	wifi_config_generate || return 1
+	case "$rc" in
+		0) ;;
+		75) return 0 ;;
+		*) return "$rc" ;;
+	esac
 
-	after="$(uci -q export wireless 2>/dev/null)"
-
-	if [ "$mode" = "--hotplug" ] && [ "$before" != "$after" ]; then
-		ubus call service event '{"type":"config.change","data":{"package":"wireless"}}' || return 1
+	if [ -f /var/run/wifi-config.notify ]; then
+		if ubus call service event '{"type":"config.change","data":{"package":"wireless"}}' >/dev/null 2>&1
+		then
+			rm -f /var/run/wifi-config.notify || return 1
+		else
+			logger -t wifi-config "Wireless configuration notification pending"
+		fi
 	fi
 
 	return 0
