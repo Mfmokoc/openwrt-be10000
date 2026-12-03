@@ -65,6 +65,7 @@ function get_channel_frequency(band, channel) {
 }
 
 function setup_phy(phy, config, data) {
+	let be10000 = trim(fs.readfile("/tmp/sysinfo/board_name") ?? "") == "xiaomi,be10000";
 	if (config.channel == "auto")
 		config.channel = 0;
 	config.channel = +config.channel;
@@ -84,6 +85,15 @@ function setup_phy(phy, config, data) {
 		config.rxantenna = 0xffffffff;
 
 	let antenna_changed = (config.txantenna != data?.txantenna || config.rxantenna != data?.rxantenna);
+
+	// BE10000 shares one PHY across three radios.
+	// Avoid redundant programming of the default antenna masks.
+	if (be10000 &&
+	    config.txantenna == 0xffffffff &&
+	    config.rxantenna == 0xffffffff &&
+	    (data?.txantenna ?? 0xffffffff) == 0xffffffff &&
+	    (data?.rxantenna ?? 0xffffffff) == 0xffffffff)
+		antenna_changed = false;
 
 	if (antenna_changed)
 		reset_config(phy, config.radio);
@@ -105,7 +115,9 @@ function setup_phy(phy, config, data) {
 		log(`Setting antenna for '${phy}' txantenna: ${config.txantenna}, rxantenna: ${config.rxantenna}`);
 		system(`iw phy ${phy} set antenna ${config.txantenna} ${config.rxantenna}`);
 	}
-	system(`iw phy ${phy} set distance ${config.distance}`);
+	// ATH12K does not implement coverage class on BE10000.
+	if (!be10000 || config.distance != 0)
+		system(`iw phy ${phy} set distance ${config.distance}`);
 	system(`iw phy ${phy} set txpower ${config.txpower}`);
 
 	if (config.frag)
