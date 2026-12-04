@@ -10,7 +10,7 @@ umask 077
 WORK=/tmp/be10000-bootlog
 
 collect() {
-    echo "===== BE10000 DEV-H-07-R1 ====="
+    echo "===== BE10000 DEV-H-07-R2 ====="
     echo "STAGE=$1"
 
     echo "===== KERNEL ====="
@@ -146,7 +146,7 @@ collect() {
 
     echo "===== SYSTEM LOG ====="
     logread 2>/dev/null |
-        grep -E 'BE10000-WIFI-GEN: (DEV-H-07-R1 generator entered|new AP configuration verified|create default_radio[0-9]+: radio=radio[0-9]+ disabled=1|(cursor|committed) default_radio[0-9]+: disabled=(0|1|missing|other))$'
+        grep -E 'BE10000-WIFI-GEN: (DEV-H-07-R2 generator entered|new AP configuration verified|create default_radio[0-9]+: radio=radio[0-9]+ disabled=1|(cursor|committed) default_radio[0-9]+: disabled=(0|1|missing|other))$'
     echo "===== END OF SNAPSHOT ====="
 }
 
@@ -204,7 +204,7 @@ prepare_snapshot() {
     printf '%s\n' \
         'BE10000-BOOTLOG' \
         'VERSION=1' \
-        'BUILD=DEV-H-07-R1' \
+        'BUILD=DEV-H-07-R2' \
         "STAGE=$stage" \
         "GZIP_SIZE=$size" \
         "GZIP_SHA256=$hash" \
