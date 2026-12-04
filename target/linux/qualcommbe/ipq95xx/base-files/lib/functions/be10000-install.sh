@@ -966,7 +966,10 @@ be10000_install_cleanup_workspace() {
         return 1
 
     rm -f "$work/factory.ubi" \
-        "$work/be10000-ubi-verify" || return 1
+        "$work/be10000-ubi-verify" \
+        "$work/be10000-sealed-exec" \
+        "$work/be10000-install.sh" \
+        "$work/readback.bin" || return 1
 
     rmdir "$work" || return 1
 
@@ -1458,6 +1461,1073 @@ be10000_install_write_plan() (
     echo "NAND_WRITE=NOT_PERFORMED"
 )
 
+
+# Read and verify the complete inactive NAND partition.
+# Caller must hold the shared A/B lock.
+# No NAND modification, UBI attachment or ENV changes.
+
+
+# Read NAND health counters from a validated rootfs MTD.
+# Output: bad_blocks ecc_failures corrected_bits.
+
+be10000_install_nand_health() (
+    local target slot0 slot1 path
+    local bad ecc corrected value
+
+    [ "$#" -eq 1 ] || return 1
+
+    target="$1"
+
+    slot0="$(be10000_install_check_slot_mtd 0)" ||
+        return 1
+
+    slot1="$(be10000_install_check_slot_mtd 1)" ||
+        return 1
+
+    [ "$slot0" != "$slot1" ] || return 1
+
+    case "$target" in
+        "$slot0"|"$slot1") ;;
+        *) return 1 ;;
+    esac
+
+    path="/sys/class/mtd/$target"
+
+    [ -d "$path" ] || return 1
+
+    bad="$(cat "$path/bad_blocks")" || return 1
+    ecc="$(cat "$path/ecc_failures")" || return 1
+    corrected="$(cat "$path/corrected_bits")" ||
+        return 1
+
+    for value in "$bad" "$ecc" "$corrected"; do
+        case "$value" in
+            0) ;;
+            ''|0*|*[!0-9]*) return 1 ;;
+        esac
+
+        [ "${#value}" -le 10 ] || return 1
+        [ "$value" -le 4294967295 ] || return 1
+    done
+
+    printf '%s %s %s\n' "$bad" "$ecc" "$corrected"
+)
+
+# Validate two NAND health snapshots.
+# Corrected bitflips are diagnostic, not fatal.
+# Counter decrease is rejected as an uncertain state.
+
+be10000_install_check_nand_health() (
+    local before after
+    local bad_before ecc_before corrected_before
+    local bad_after ecc_after corrected_after
+    local value
+
+    [ "$#" -eq 2 ] || return 1
+
+    before="$1"
+    after="$2"
+
+    set -f
+
+    set -- $before
+    [ "$#" -eq 3 ] || return 1
+
+    bad_before="$1"
+    ecc_before="$2"
+    corrected_before="$3"
+
+    set -- $after
+    [ "$#" -eq 3 ] || return 1
+
+    bad_after="$1"
+    ecc_after="$2"
+    corrected_after="$3"
+
+    for value in \
+        "$bad_before" "$ecc_before" "$corrected_before" \
+        "$bad_after" "$ecc_after" "$corrected_after"
+    do
+        case "$value" in
+            0) ;;
+            ''|0*|*[!0-9]*) return 1 ;;
+        esac
+
+        [ "${#value}" -le 10 ] || return 1
+        [ "$value" -le 4294967295 ] || return 1
+    done
+
+    [ "$bad_before" = 0 ] || return 1
+    [ "$ecc_before" = 0 ] || return 1
+
+    [ "$bad_after" = 0 ] || {
+        be10000_install_error "NAND bad blocks detected"
+        return 1
+    }
+
+    [ "$ecc_after" = 0 ] || {
+        be10000_install_error "NAND ECC failures detected"
+        return 1
+    }
+
+    [ "$corrected_after" -ge "$corrected_before" ] || {
+        be10000_install_error "NAND ECC counter decreased"
+        return 1
+    }
+
+    printf 'NAND_CORRECTED_BEFORE=%s\n' "$corrected_before"
+    printf 'NAND_CORRECTED_AFTER=%s\n' "$corrected_after"
+
+    printf 'NAND_CORRECTED_DELTA=%s\n' \
+        "$((corrected_after - corrected_before))"
+
+    echo "NAND_HEALTH=PASS"
+)
+
+be10000_install_verify_readback() (
+    local system state work expected verifier_sha
+    local target actual readback size current
+    local result bad_before ecc_before corrected_before
+    local bad_after ecc_after corrected_after
+
+    [ "$#" -eq 5 ] || return 1
+
+    system="$1"
+    state="$2"
+    work="$3"
+    expected="$4"
+    verifier_sha="$5"
+
+    case "$work" in
+        /tmp/be10000-install.*) ;;
+        *) return 1 ;;
+    esac
+
+    [ "${work%/*}" = /tmp ] || return 1
+    [ -d "$work" ] || return 1
+    [ ! -L "$work" ] || return 1
+
+    [ "$(stat -c '%u' "$work")" = 0 ] || return 1
+    [ "$(stat -c '%a' "$work")" = 700 ] || return 1
+
+    [ "$(stat -c '%d' "$work")" = "$(stat -c '%d' /tmp)" ] ||
+        return 1
+
+    be10000_install_check_ram_tmp || return 1
+
+    for actual in "$expected" "$verifier_sha"; do
+        printf '%s\n' "$actual" |
+            grep -qE '^[0-9a-f]{64}$' || return 1
+    done
+
+    [ -f "$work/factory.ubi" ] || return 1
+    [ ! -L "$work/factory.ubi" ] || return 1
+
+    [ -f "$work/be10000-ubi-verify" ] || return 1
+    [ ! -L "$work/be10000-ubi-verify" ] || return 1
+
+    actual="$(be10000_install_sha256 \
+        "$work/factory.ubi")" || return 1
+
+    [ "$actual" = "$expected" ] || return 1
+
+    actual="$(be10000_install_sha256 \
+        "$work/be10000-ubi-verify")" || return 1
+
+    [ "$actual" = "$verifier_sha" ] || return 1
+
+    command -v nanddump >/dev/null 2>&1 ||
+        return 1
+
+    target="$(be10000_install_check_write_target \
+        "$system" "$state")" || return 1
+
+    printf 'READBACK_TARGET=%s\n' "$target"
+
+    bad_before="$(cat \
+        "/sys/class/mtd/$target/bad_blocks")" || return 1
+
+    ecc_before="$(cat \
+        "/sys/class/mtd/$target/ecc_failures")" || return 1
+
+    corrected_before="$(cat \
+        "/sys/class/mtd/$target/corrected_bits")" || return 1
+
+    [ "$bad_before" = 0 ] || return 1
+    [ "$ecc_before" = 0 ] || return 1
+
+    case "$corrected_before" in
+        ''|*[!0-9]*) return 1 ;;
+    esac
+
+    readback="$work/readback.bin"
+
+    [ ! -e "$readback" ] || return 1
+    [ ! -L "$readback" ] || return 1
+
+    umask 077
+
+    echo "READBACK_STARTED"
+
+    if ! nanddump --omitoob --bb=padbad \
+        -l 62914560 \
+        -f "$readback" \
+        "/dev/$target" >&2
+    then
+        be10000_install_error "nanddump failed"
+        return 1
+    fi
+
+    [ -f "$readback" ] || return 1
+    [ ! -L "$readback" ] || return 1
+
+    size="$(stat -c '%s' "$readback")" || return 1
+
+    [ "$size" = 62914560 ] || {
+        be10000_install_error "incorrect readback size"
+        return 1
+    }
+
+    chmod 400 "$readback" || return 1
+
+    printf 'READBACK_SIZE=%s\n' "$size"
+
+    bad_after="$(cat \
+        "/sys/class/mtd/$target/bad_blocks")" || return 1
+
+    ecc_after="$(cat \
+        "/sys/class/mtd/$target/ecc_failures")" || return 1
+
+    corrected_after="$(cat \
+        "/sys/class/mtd/$target/corrected_bits")" || return 1
+
+    [ "$bad_after" = 0 ] || return 1
+    [ "$ecc_after" = 0 ] || return 1
+
+    case "$corrected_after" in
+        ''|*[!0-9]*) return 1 ;;
+    esac
+
+    [ "$corrected_after" -ge "$corrected_before" ] ||
+        return 1
+
+    printf 'READBACK_BAD_BLOCKS=%s\n' "$bad_after"
+    printf 'READBACK_ECC_FAILURES=%s\n' "$ecc_after"
+    printf 'READBACK_CORRECTED_BEFORE=%s\n' "$corrected_before"
+    printf 'READBACK_CORRECTED_AFTER=%s\n' "$corrected_after"
+
+    echo "READBACK_NAND_HEALTH=PASS"
+
+    actual="$(be10000_install_sha256 "$readback")" ||
+        return 1
+
+    printf 'READBACK_SHA256=%s\n' "$actual"
+
+    "$work/be10000-ubi-verify" \
+        inspect-readback "$readback" || return 1
+
+    result="$("$work/be10000-ubi-verify" compare \
+        "$work/factory.ubi" "$readback")" || {
+        printf '%s\n' "$result"
+        be10000_install_error "logical readback mismatch"
+        return 1
+    }
+
+    printf '%s\n' "$result"
+
+    printf '%s\n' "$result" |
+        grep -Fxq 'LOGICAL_READBACK=PASS' || return 1
+
+    actual="$(be10000_install_sha256 \
+        "$work/factory.ubi")" || return 1
+
+    [ "$actual" = "$expected" ] || return 1
+
+    actual="$(be10000_install_sha256 \
+        "$work/be10000-ubi-verify")" || return 1
+
+    [ "$actual" = "$verifier_sha" ] || return 1
+
+    be10000_install_check_upgrade_idle "$system" ||
+        return 1
+
+    current="$(be10000_install_preflight_locked)" ||
+        return 1
+
+    [ "$current" = "$state" ] || return 1
+
+    echo "READBACK_STATE_UNCHANGED=PASS"
+    echo "READBACK_VERIFICATION=PASS"
+
+    return 0
+)
+
+
+# Volatile interlock for an incomplete NAND write.
+# All callers must hold the shared A/B lock.
+# This marker does not survive a reboot.
+
+be10000_install_write_marker_path() {
+    printf '%s\n' /tmp/be10000-install-write-pending
+}
+
+be10000_install_check_write_marker_clear() {
+    local marker
+
+    marker="$(be10000_install_write_marker_path)" ||
+        return 1
+
+    if [ -e "$marker" ] || [ -L "$marker" ]; then
+        be10000_install_error \
+            "incomplete NAND write marker present: $marker"
+        return 1
+    fi
+
+    return 0
+}
+
+be10000_install_write_marker_record() {
+    local target expected number
+
+    [ "$#" -eq 2 ] || return 1
+
+    target="$1"
+    expected="$2"
+
+    case "$target" in
+        mtd*) ;;
+        *) return 1 ;;
+    esac
+
+    number="${target#mtd}"
+
+    case "$number" in
+        0) ;;
+        ''|0*|*[!0-9]*) return 1 ;;
+    esac
+
+    [ "${#number}" -le 3 ] || return 1
+
+    printf '%s\n' "$expected" |
+        grep -qE '^[0-9a-f]{64}$' || return 1
+
+    printf 'FORMAT=1\n'
+    printf 'TARGET_MTD=%s\n' "$target"
+    printf 'IMAGE_SHA256=%s\n' "$expected"
+}
+
+be10000_install_create_write_marker() (
+    local marker record actual
+
+    [ "$#" -eq 2 ] || return 1
+
+    record="$(be10000_install_write_marker_record "$@")" ||
+        return 1
+
+    be10000_install_check_ram_tmp || return 1
+
+    marker="$(be10000_install_write_marker_path)" ||
+        return 1
+
+    be10000_install_check_write_marker_clear ||
+        return 1
+
+    umask 077
+
+    (
+        set -C
+        printf '%s\n' "$record" > "$marker"
+    ) || {
+        be10000_install_error \
+            "cannot create NAND write marker"
+        return 1
+    }
+
+    [ -f "$marker" ] || return 1
+    [ ! -L "$marker" ] || return 1
+    [ "$(stat -c '%u' "$marker")" = 0 ] || return 1
+    [ "$(stat -c '%a' "$marker")" = 600 ] || return 1
+
+    actual="$(cat "$marker")" || return 1
+
+    [ "$actual" = "$record" ] || return 1
+
+    echo "WRITE_MARKER_CREATED=PASS"
+)
+
+# Only clear the marker belonging to this transaction.
+# Caller must first complete successful logical readback.
+
+be10000_install_clear_write_marker() (
+    local marker expected actual
+
+    [ "$#" -eq 2 ] || return 1
+
+    expected="$(be10000_install_write_marker_record "$@")" ||
+        return 1
+
+    marker="$(be10000_install_write_marker_path)" ||
+        return 1
+
+    [ -f "$marker" ] || return 1
+    [ ! -L "$marker" ] || return 1
+    [ "$(stat -c '%u' "$marker")" = 0 ] || return 1
+    [ "$(stat -c '%a' "$marker")" = 600 ] || return 1
+
+    actual="$(cat "$marker")" || return 1
+
+    [ "$actual" = "$expected" ] || {
+        be10000_install_error \
+            "NAND write marker identity mismatch"
+        return 1
+    }
+
+    rm -f "$marker" || return 1
+
+    be10000_install_check_write_marker_clear ||
+        return 1
+
+    echo "WRITE_MARKER_CLEARED=PASS"
+)
+
+
+# Internal NAND write backend.
+#
+# Preconditions:
+# - Shared A/B lock is held.
+# - Verified private workspace exists.
+# - FD 8 references the verified image at offset zero.
+#
+# No ENV changes or reboot.
+# Not connected to the public transaction entry point yet.
+
+be10000_install_write_backend_locked() (
+    local system state work expected verifier_sha
+    local target size actual current
+    local helper helper_sha
+    local health_before health_written health_verified
+
+    [ "$#" -eq 6 ] || return 1
+
+    system="$1"
+    state="$2"
+    work="$3"
+    expected="$4"
+    verifier_sha="$5"
+    helper_sha="$6"
+
+    helper="$work/be10000-sealed-exec"
+
+    be10000_install_check_inherited_lock ||
+        return 1
+
+    be10000_install_check_write_marker_clear ||
+        return 1
+
+    be10000_install_check_ram_tmp || return 1
+
+    case "$work" in
+        /tmp/be10000-install.*) ;;
+        *) return 1 ;;
+    esac
+
+    [ "${work%/*}" = /tmp ] || return 1
+    [ -d "$work" ] || return 1
+    [ ! -L "$work" ] || return 1
+    [ "$(stat -c '%u' "$work")" = 0 ] || return 1
+    [ "$(stat -c '%a' "$work")" = 700 ] || return 1
+
+    [ "$(stat -c '%d' "$work")" = "$(stat -c '%d' /tmp)" ] ||
+        return 1
+
+    [ -f "$work/factory.ubi" ] || return 1
+    [ ! -L "$work/factory.ubi" ] || return 1
+
+    [ -f "$work/be10000-ubi-verify" ] || return 1
+    [ ! -L "$work/be10000-ubi-verify" ] || return 1
+
+    [ ! -e "$work/readback.bin" ] || return 1
+    [ ! -L "$work/readback.bin" ] || return 1
+
+    [ -f "$helper" ] || return 1
+    [ ! -L "$helper" ] || return 1
+    [ "$(stat -c '%u' "$helper")" = 0 ] || return 1
+    [ "$(stat -c '%a' "$helper")" = 500 ] || return 1
+
+    printf '%s\n' "$helper_sha" |
+        grep -qE '^[0-9a-f]{64}$' || return 1
+
+    actual="$(be10000_install_sha256 "$helper")" ||
+        return 1
+
+    [ "$actual" = "$helper_sha" ] || {
+        be10000_install_error "sealed helper SHA256 mismatch"
+        return 1
+    }
+
+    "$helper" --check-fd8 || return 1
+
+    echo "SEALED_INPUT_VALIDATION=PASS"
+
+    size="$(stat -L -c '%s' \
+        /proc/self/fd/8)" || return 1
+
+    be10000_install_check_write_size "$size" ||
+        return 1
+
+    command -v ubiformat >/dev/null 2>&1 ||
+        return 1
+
+    command -v nanddump >/dev/null 2>&1 ||
+        return 1
+
+    actual="$(be10000_install_sha256 \
+        "$work/be10000-ubi-verify")" || return 1
+
+    [ "$actual" = "$verifier_sha" ] || return 1
+
+    target="$(be10000_install_check_write_target \
+        "$system" "$state")" || return 1
+
+    health_before="$(be10000_install_nand_health \
+        "$target")" || return 1
+
+    be10000_install_check_nand_health \
+        "$health_before" "$health_before" ||
+        return 1
+
+    printf 'WRITE_TARGET=%s\n' "$target"
+    printf 'WRITE_IMAGE_SIZE=%s\n' "$size"
+    printf 'NAND_HEALTH_BEFORE=%s\n' "$health_before"
+
+    actual="$(be10000_install_sha256 \
+        /proc/self/fd/8)" || return 1
+
+    [ "$actual" = "$expected" ] || return 1
+
+    echo "PRE_WRITE_SHA256=PASS"
+
+    actual="$(be10000_install_sha256 \
+        "$work/factory.ubi")" || return 1
+
+    [ "$actual" = "$expected" ] || return 1
+
+    echo "READBACK_REFERENCE_SHA256=PASS"
+
+    # Check that the input descriptor has not been consumed.
+
+    actual="$(awk '
+        $1 == "pos:" {
+            print $2
+            n++
+        }
+        END {
+            if (n != 1)
+                exit 1
+        }
+    ' /proc/self/fdinfo/8)" || return 1
+
+    [ "$actual" = 0 ] || {
+        be10000_install_error \
+            "image descriptor is not at offset zero"
+        return 1
+    }
+
+    echo "INPUT_DESCRIPTOR_POSITION=PASS"
+
+    be10000_install_create_write_marker \
+        "$target" "$expected" || return 1
+
+    # Final target validation after creating the marker.
+
+    current="$(be10000_install_check_write_target \
+        "$system" "$state")" || return 1
+
+    [ "$current" = "$target" ] || return 1
+
+    actual="$(be10000_install_sha256 "$helper")" ||
+        return 1
+
+    [ "$actual" = "$helper_sha" ] || return 1
+
+    "$helper" --check-fd8 || return 1
+
+    echo "FINAL_SEALED_INPUT_CHECK=PASS"
+
+    echo "NAND_WRITE_STARTED"
+
+    if ! ubiformat "/dev/$target" \
+        -s 2048 \
+        -O 2048 \
+        -f - \
+        -S "$size" \
+        -y <&8
+    then
+        be10000_install_error "ubiformat failed"
+        return 1
+    fi
+
+    echo "UBIFORMAT_RESULT=PASS"
+
+    # Confirm the complete image was consumed.
+
+    actual="$(awk '
+        $1 == "pos:" {
+            print $2
+            n++
+        }
+        END {
+            if (n != 1)
+                exit 1
+        }
+    ' /proc/self/fdinfo/8)" || return 1
+
+    [ "$actual" = "$size" ] || {
+        be10000_install_error \
+            "incomplete image consumption"
+        return 1
+    }
+
+    echo "IMAGE_CONSUMPTION=PASS"
+
+    exec 8<&-
+
+    health_written="$(be10000_install_nand_health \
+        "$target")" || return 1
+
+    printf 'NAND_HEALTH_WRITTEN=%s\n' "$health_written"
+
+    be10000_install_check_nand_health \
+        "$health_before" "$health_written" ||
+        return 1
+
+    echo "POST_WRITE_NAND_HEALTH=PASS"
+
+    be10000_install_verify_readback \
+        "$system" "$state" "$work" \
+        "$expected" "$verifier_sha" ||
+        return 1
+
+    health_verified="$(be10000_install_nand_health \
+        "$target")" || return 1
+
+    printf 'NAND_HEALTH_VERIFIED=%s\n' "$health_verified"
+
+    be10000_install_check_nand_health \
+        "$health_written" "$health_verified" ||
+        return 1
+
+    echo "POST_READBACK_NAND_HEALTH=PASS"
+
+    be10000_install_check_upgrade_idle "$system" ||
+        return 1
+
+    current="$(be10000_install_preflight_locked)" ||
+        return 1
+
+    [ "$current" = "$state" ] || return 1
+
+    be10000_install_clear_write_marker \
+        "$target" "$expected" || return 1
+
+    echo "NAND_WRITE_VERIFIED=PASS"
+    echo "BOOT_FLAGS_UNCHANGED=PASS"
+
+    return 0
+)
+
+
+# Add a trusted sealed-exec helper to the private RAM workspace.
+# Caller holds the shared A/B lock.
+
+be10000_install_prepare_sealed_helper() (
+    local work source expected actual size
+
+    [ "$#" -eq 3 ] || return 1
+    [ "$(id -u)" = 0 ] || return 1
+
+    work="$1"
+    source="$2"
+    expected="$3"
+
+    be10000_install_check_ram_tmp || return 1
+
+    case "$work" in
+        /tmp/be10000-install.*) ;;
+        *) return 1 ;;
+    esac
+
+    [ "${work%/*}" = /tmp ] || return 1
+    [ -d "$work" ] || return 1
+    [ ! -L "$work" ] || return 1
+    [ "$(stat -c '%u' "$work")" = 0 ] || return 1
+    [ "$(stat -c '%a' "$work")" = 700 ] || return 1
+
+    [ "$(stat -c '%d' "$work")" = "$(stat -c '%d' /tmp)" ] ||
+        return 1
+
+    [ "${source%/*}" = /tmp ] || return 1
+    [ -f "$source" ] || return 1
+    [ ! -L "$source" ] || return 1
+
+    [ "$(readlink -f "$source")" = "$source" ] ||
+        return 1
+
+    [ "$(stat -c '%d' "$source")" = "$(stat -c '%d' /tmp)" ] ||
+        return 1
+
+    printf '%s\n' "$expected" |
+        grep -qE '^[0-9a-f]{64}$' || return 1
+
+    size="$(stat -c '%s' "$source")" || return 1
+
+    case "$size" in
+        ''|*[!0-9]*) return 1 ;;
+    esac
+
+    [ "$size" -gt 0 ] || return 1
+    [ "$size" -le 1048576 ] || return 1
+
+    [ ! -e "$work/be10000-sealed-exec" ] || return 1
+    [ ! -L "$work/be10000-sealed-exec" ] || return 1
+
+    actual="$(be10000_install_sha256 "$source")" ||
+        return 1
+
+    [ "$actual" = "$expected" ] || {
+        be10000_install_error "source sealed helper SHA256 mismatch"
+        return 1
+    }
+
+    umask 077
+
+    cp "$source" "$work/be10000-sealed-exec" ||
+        return 1
+
+    chmod 500 "$work/be10000-sealed-exec" ||
+        return 1
+
+    actual="$(be10000_install_sha256 \
+        "$work/be10000-sealed-exec")" ||
+        return 1
+
+    [ "$actual" = "$expected" ] || {
+        be10000_install_error "workspace sealed helper SHA256 mismatch"
+        return 1
+    }
+
+    echo "SEALED_HELPER_WORKSPACE=PASS"
+)
+
+# Validate inherited A/B lock descriptor.
+# The shared lock must remain held during sealed execution.
+
+be10000_install_check_inherited_lock() (
+    local lock actual expected
+
+    lock=/var/lock/be10000-ab.lock
+
+    [ -f "$lock" ] || return 1
+    [ ! -L "$lock" ] || return 1
+
+    actual="$(stat -L -c '%d:%i' \
+        /proc/self/fd/9)" || return 1
+
+    expected="$(stat -c '%d:%i' "$lock")" ||
+        return 1
+
+    [ "$actual" = "$expected" ] || return 1
+
+    # Acquire or retain the exclusive lock on the inherited
+    # open file description. Fail if another owner holds it.
+
+    flock -n -x 9 || return 1
+
+    echo "INHERITED_AB_LOCK=PASS"
+)
+
+# Non-destructive sealed stream validation.
+# No NAND operations are permitted in this function.
+
+be10000_install_sealed_stream_check() (
+    local work expected helper_sha helper actual size position
+
+    [ "$#" -eq 3 ] || return 1
+
+    work="$1"
+    expected="$2"
+    helper_sha="$3"
+
+    be10000_install_check_inherited_lock ||
+        return 1
+
+    helper="$work/be10000-sealed-exec"
+
+    [ -f "$helper" ] || return 1
+    [ ! -L "$helper" ] || return 1
+
+    actual="$(be10000_install_sha256 "$helper")" ||
+        return 1
+
+    [ "$actual" = "$helper_sha" ] || return 1
+
+    "$helper" --check-fd8 || return 1
+
+    size="$(stat -L -c '%s' /proc/self/fd/8)" ||
+        return 1
+
+    be10000_install_check_write_size "$size" ||
+        return 1
+
+    actual="$(be10000_install_sha256 \
+        /proc/self/fd/8)" || return 1
+
+    [ "$actual" = "$expected" ] || return 1
+
+    echo "SEALED_IMAGE_SHA256=PASS"
+
+    "$helper" --check-fd8 || return 1
+
+    actual="$(be10000_install_sha256 - <&8)" ||
+        return 1
+
+    [ "$actual" = "$expected" ] || return 1
+
+    echo "SEALED_STREAM_SHA256=PASS"
+
+    position="$(awk '
+        $1 == "pos:" {
+            print $2
+            n++
+        }
+        END {
+            if (n != 1)
+                exit 1
+        }
+    ' /proc/self/fdinfo/8)" || return 1
+
+    [ "$position" = "$size" ] || return 1
+
+    echo "SEALED_STREAM_CONSUMPTION=PASS"
+
+    exec 8<&-
+
+    echo "SEALED_STREAM_CHECK=PASS"
+    echo "NAND_WRITE=NOT_PERFORMED"
+)
+
+
+# Integrated sealed transaction dispatcher.
+# Only non-destructive execution is enabled at this stage.
+
+be10000_install_sealed_transaction_locked() (
+    local mode source source_sha image expected
+    local verifier verifier_sha helper helper_sha
+    local system state work actual rc
+
+    [ "$#" -eq 9 ] || return 1
+    [ "$(id -u)" = 0 ] || return 1
+
+    mode="$1"
+    source="$2"
+    source_sha="$3"
+    image="$4"
+    expected="$5"
+    verifier="$6"
+    verifier_sha="$7"
+    helper="$8"
+    helper_sha="$9"
+
+    case "$mode" in
+        sealed-dry-run|sealed-write) ;;
+        *) return 1 ;;
+    esac
+
+    be10000_install_check_inherited_lock ||
+        return 1
+
+    be10000_install_check_write_marker_clear ||
+        return 1
+
+    [ "${source%/*}" = /tmp ] || return 1
+    [ -f "$source" ] || return 1
+    [ ! -L "$source" ] || return 1
+
+    [ "$(readlink -f "$source")" = "$source" ] ||
+        return 1
+
+    be10000_install_check_ram_tmp || return 1
+
+    [ "$(stat -c '%d' "$source")" = "$(stat -c '%d' /tmp)" ] ||
+        return 1
+
+    actual="$(be10000_install_sha256 "$source")" ||
+        return 1
+
+    [ "$actual" = "$source_sha" ] || return 1
+
+    system="$(be10000_install_detect_system)" ||
+        return 1
+
+    be10000_install_check_upgrade_idle "$system" ||
+        return 1
+
+    state="$(be10000_install_preflight_locked)" ||
+        return 1
+
+    printf '%s\n' "$state"
+
+    echo "SEALED_LOCKED_PREFLIGHT=PASS"
+
+    # Temporary restriction for the first hardware write test.
+    # Preserve the active STOCK installation.
+
+    if [ "$mode" = sealed-write ]; then
+        [ "$system" = stock ] || return 1
+
+        local required
+
+        for required in \
+            SYSTEM=stock \
+            ACTIVE_SLOT=0 \
+            TARGET_SLOT=1 \
+            ACTIVE_MTD=mtd24 \
+            TARGET_MTD=mtd25 \
+            ENV_MTD=mtd17 \
+            'BOOT_FLAGS=0 0 1 0 0 0' \
+            PREFLIGHT=PASS
+        do
+            printf '%s\n' "$state" |
+                grep -Fxq "$required" || return 1
+        done
+
+        echo "HARDWARE_TEST_TARGET_GUARD=PASS"
+    fi
+
+    work="$(be10000_install_prepare_workspace \
+        "$image" "$expected" \
+        "$verifier" "$verifier_sha")" ||
+        return 1
+
+    printf 'WORKSPACE=%s\n' "$work"
+
+    rc=0
+
+    be10000_install_sealed_dispatch \
+        "$mode" "$source" "$source_sha" \
+        "$system" "$state" "$work" \
+        "$expected" "$helper" "$helper_sha" \
+        "$verifier_sha" || rc=$?
+
+    if ! be10000_install_cleanup_workspace "$work"; then
+        be10000_install_error \
+            "sealed transaction workspace cleanup failed"
+        return 1
+    fi
+
+    echo "SEALED_WORKSPACE_CLEANUP=PASS"
+
+    [ "$rc" -eq 0 ] || return 1
+
+    actual="$(be10000_install_preflight_locked)" ||
+        return 1
+
+    [ "$actual" = "$state" ] || return 1
+
+    be10000_install_check_write_marker_clear ||
+        return 1
+
+    echo "SEALED_FINAL_STATE_UNCHANGED=PASS"
+    case "$mode" in
+        sealed-dry-run)
+            echo "SEALED_TRANSACTION_DRY_RUN=PASS"
+            ;;
+        sealed-write)
+            echo "SEALED_TRANSACTION_WRITE=PASS"
+            ;;
+        *)
+            return 1
+            ;;
+    esac
+)
+
+be10000_install_sealed_dispatch() (
+    local mode source source_sha system state
+    local work expected helper helper_sha actual
+    local verifier_sha
+
+    [ "$#" -eq 10 ] || return 1
+
+    mode="$1"
+    source="$2"
+    source_sha="$3"
+    system="$4"
+    state="$5"
+    work="$6"
+    expected="$7"
+    helper="$8"
+    helper_sha="$9"
+    verifier_sha="${10}"
+
+    case "$mode" in
+        sealed-dry-run|sealed-write) ;;
+        *) return 1 ;;
+    esac
+
+    be10000_install_prepare_sealed_helper \
+        "$work" "$helper" "$helper_sha" ||
+        return 1
+
+    cp "$source" "$work/be10000-install.sh" ||
+        return 1
+
+    chmod 400 "$work/be10000-install.sh" ||
+        return 1
+
+    actual="$(be10000_install_sha256 \
+        "$work/be10000-install.sh")" ||
+        return 1
+
+    [ "$actual" = "$source_sha" ] || return 1
+
+    echo "INSTALLER_WORKSPACE_INTEGRITY=PASS"
+
+    case "$mode" in
+        sealed-dry-run)
+            "$work/be10000-sealed-exec" \
+                "$work/factory.ubi" -- /bin/sh -c '
+                    . "$1" || exit 1
+
+                    be10000_install_sealed_stream_check \
+                        "$2" "$3" "$4"
+                ' sealed "$work/be10000-install.sh" \
+                "$work" "$expected" "$helper_sha" ||
+                return 1
+            ;;
+
+        sealed-write)
+            [ "$system" = stock ] || return 1
+
+            "$work/be10000-sealed-exec" \
+                "$work/factory.ubi" -- /bin/sh -c '
+                    . "$1" || exit 1
+
+                    be10000_install_write_backend_locked \
+                        "$2" "$3" "$4" "$5" "$6" "$7"
+                ' sealed "$work/be10000-install.sh" \
+                "$system" "$state" "$work" "$expected" \
+                "$verifier_sha" "$helper_sha" ||
+                return 1
+            ;;
+
+        *)
+            return 1
+            ;;
+    esac
+
+    echo "SEALED_DISPATCH=PASS"
+)
+
 be10000_install_transaction_stream() (
     local mode system state work expected
     local image_id fd_id actual size current
@@ -1577,6 +2647,9 @@ be10000_install_transaction_locked() (
     verifier_sha="$5"
 
     [ "$mode" = dry-run ] || return 1
+
+    be10000_install_check_write_marker_clear ||
+        return 1
 
     system="$(be10000_install_detect_system)" ||
         return 1
