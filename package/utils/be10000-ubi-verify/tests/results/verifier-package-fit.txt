@@ -1,0 +1,21 @@
+PASS: HOST/valid-fit
+PASS: AARCH64/valid-fit
+PASS: HOST/wrong-architecture
+PASS: AARCH64/wrong-architecture
+PASS: HOST/wrong-load-address
+PASS: AARCH64/wrong-load-address
+PASS: HOST/wrong-entry-address
+PASS: AARCH64/wrong-entry-address
+PASS: HOST/kernel-crc-mismatch
+PASS: AARCH64/kernel-crc-mismatch
+PASS: HOST/kernel-sha1-mismatch
+PASS: AARCH64/kernel-sha1-mismatch
+PASS: HOST/missing-kernel-sha1
+PASS: AARCH64/missing-kernel-sha1
+PASS: HOST/kernel-payload-corruption
+PASS: AARCH64/kernel-payload-corruption
+PASS: HOST/dtb-payload-corruption
+PASS: AARCH64/dtb-payload-corruption
+PASS: HOST/wrong-device-valid-hashes
+PASS: AARCH64/wrong-device-valid-hashes
+ALL 20 TARGETED FIT TESTS PASSED

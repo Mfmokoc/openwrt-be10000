@@ -1,0 +1,19 @@
+PASS: HOST/ec-reserved-fields
+PASS: AARCH64/ec-reserved-fields
+PASS: HOST/ec-page-padding
+PASS: AARCH64/ec-page-padding
+PASS: HOST/vid-reserved-fields
+PASS: AARCH64/vid-reserved-fields
+PASS: HOST/vid-page-padding
+PASS: AARCH64/vid-page-padding
+PASS: HOST/symlink
+PASS: AARCH64/symlink
+PASS: HOST/fifo
+PASS: AARCH64/fifo
+PASS: HOST/directory
+PASS: AARCH64/directory
+PASS: HOST/shuffled-readback-pebs
+PASS: AARCH64/shuffled-readback-pebs
+PASS: HOST/extra-fit-configuration
+PASS: AARCH64/extra-fit-configuration
+ALL 18 FINAL SECURITY TESTS PASSED
