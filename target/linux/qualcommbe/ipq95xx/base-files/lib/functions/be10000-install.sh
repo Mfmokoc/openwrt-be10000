@@ -1410,6 +1410,116 @@ be10000_install_check_write_target() (
 
 # Validate the size accepted by the NAND write backend.
 
+# Universal target policy for destructive A/B operations.
+# The caller must retain the shared A/B lock.
+# No NAND or ENV writes are performed here.
+
+be10000_install_check_universal_target_locked() (
+    local system state current active target flags
+    local actual expected pending
+
+    [ "$#" -eq 2 ] || return 1
+    [ "$(id -u)" = 0 ] || return 1
+
+    system="$1"
+    state="$2"
+
+    case "$system" in
+        stock|openwrt) ;;
+        *) return 1 ;;
+    esac
+
+    be10000_install_check_inherited_lock ||
+        return 1
+
+    be10000_install_check_write_marker_clear ||
+        return 1
+
+    [ "$(be10000_install_detect_system)" = "$system" ] ||
+        return 1
+
+    be10000_install_check_upgrade_idle "$system" ||
+        return 1
+
+    current="$(be10000_install_preflight_locked)" ||
+        return 1
+
+    [ "$current" = "$state" ] || return 1
+
+    active="$(printf '%s\n' "$state" | awk -F= '
+        $1 == "ACTIVE_SLOT" && NF == 2 {
+            print $2
+            n++
+        }
+        END {
+            if (n != 1)
+                exit 1
+        }
+    ')" || return 1
+
+    target="$(printf '%s\n' "$state" | awk -F= '
+        $1 == "TARGET_SLOT" && NF == 2 {
+            print $2
+            n++
+        }
+        END {
+            if (n != 1)
+                exit 1
+        }
+    ')" || return 1
+
+    case "$active:$target" in
+        0:1|1:0) ;;
+        *) return 1 ;;
+    esac
+
+    flags="$(be10000_install_read_flags "$system")" ||
+        return 1
+
+    local required
+
+    for required in \
+        "SYSTEM=$system" \
+        "ACTIVE_SLOT=$active" \
+        "TARGET_SLOT=$target" \
+        "BOOT_FLAGS=$flags" \
+        PREFLIGHT=PASS
+    do
+        printf '%s\n' "$state" |
+            grep -Fxq "$required" || return 1
+    done
+
+    pending="$(be10000_install_activation_expected \
+        "$active" "$target" "$flags")" ||
+        return 1
+
+    [ "$pending" = "$active $active 1 1 0 0" ] ||
+        return 1
+
+    expected="$(be10000_install_check_slot_mtd "$target")" ||
+        return 1
+
+    actual="$(be10000_install_check_write_target \
+        "$system" "$state")" || return 1
+
+    [ "$actual" = "$expected" ] || return 1
+
+    expected="$(be10000_install_check_slot_mtd "$active")" ||
+        return 1
+
+    [ "$actual" != "$expected" ] || return 1
+
+    be10000_install_check_inherited_lock ||
+        return 1
+
+    printf 'UNIVERSAL_SYSTEM=%s\n' "$system"
+    printf 'UNIVERSAL_ACTIVE_SLOT=%s\n' "$active"
+    printf 'UNIVERSAL_TARGET_SLOT=%s\n' "$target"
+    printf 'UNIVERSAL_TARGET_MTD=%s\n' "$actual"
+
+    echo "UNIVERSAL_TARGET_GUARD=PASS"
+)
+
 be10000_install_check_write_size() {
     local size
 
@@ -2871,30 +2981,9 @@ be10000_install_activation_transaction_locked() (
         "$active" "$target" "$flags")" ||
         return 1
 
-    # Temporary restriction for the first hardware
-    # activation test. Keep the known-good STOCK slot.
-
     if [ "$mode" = activate ]; then
-        local required
-
-        [ "$system" = stock ] || return 1
-
-        for required in \
-            SYSTEM=stock \
-            ACTIVE_SLOT=0 \
-            TARGET_SLOT=1 \
-            ACTIVE_MTD=mtd24 \
-            TARGET_MTD=mtd25 \
-            ENV_MTD=mtd17 \
-            ACTIVE_UBI=ubi0 \
-            'BOOT_FLAGS=0 0 1 0 0 0' \
-            PREFLIGHT=PASS
-        do
-            printf '%s\n' "$state" |
-                grep -Fxq "$required" || return 1
-        done
-
-        echo "HARDWARE_ACTIVATION_GUARD=PASS"
+        be10000_install_check_universal_target_locked \
+            "$system" "$state" || return 1
     fi
 
     echo "ACTIVATION_LOCKED_PREFLIGHT=PASS"
@@ -3605,29 +3694,9 @@ be10000_install_sealed_transaction_locked() (
 
     echo "SEALED_LOCKED_PREFLIGHT=PASS"
 
-    # Temporary restriction for the first hardware write test.
-    # Preserve the active STOCK installation.
-
     if [ "$mode" = sealed-write ]; then
-        [ "$system" = stock ] || return 1
-
-        local required
-
-        for required in \
-            SYSTEM=stock \
-            ACTIVE_SLOT=0 \
-            TARGET_SLOT=1 \
-            ACTIVE_MTD=mtd24 \
-            TARGET_MTD=mtd25 \
-            ENV_MTD=mtd17 \
-            'BOOT_FLAGS=0 0 1 0 0 0' \
-            PREFLIGHT=PASS
-        do
-            printf '%s\n' "$state" |
-                grep -Fxq "$required" || return 1
-        done
-
-        echo "HARDWARE_TEST_TARGET_GUARD=PASS"
+        be10000_install_check_universal_target_locked \
+            "$system" "$state" || return 1
     fi
 
     work="$(be10000_install_prepare_workspace \
@@ -3732,7 +3801,8 @@ be10000_install_sealed_dispatch() (
             ;;
 
         sealed-write)
-            [ "$system" = stock ] || return 1
+            be10000_install_check_universal_target_locked \
+                "$system" "$state" || return 1
 
             "$work/be10000-sealed-exec" \
                 "$work/factory.ubi" -- /bin/sh -c '
@@ -3859,6 +3929,689 @@ be10000_install_transaction_stream() (
 )
 
 # Must be called under the shared A/B lock.
+
+
+# Unified sealed write, logical readback and activation.
+# The shared A/B lock must be held by the caller.
+#
+# Arguments:
+# source source_sha image image_sha verifier verifier_sha
+# helper helper_sha env_verifier env_sha
+#
+# Reboot is never performed.
+
+be10000_install_combined_locked() (
+    local source source_sha image expected
+    local verifier verifier_sha helper helper_sha
+    local env_verifier env_sha
+    local system state flags target_mtd
+    local pre_env_work env_work work
+    local actual health_before active target pending
+
+    [ "$#" -eq 10 ] || return 1
+    [ "$(id -u)" = 0 ] || return 1
+
+    source="$1"
+    source_sha="$2"
+    image="$3"
+    expected="$4"
+    verifier="$5"
+    verifier_sha="$6"
+    helper="$7"
+    helper_sha="$8"
+    env_verifier="$9"
+    env_sha="${10}"
+
+    umask 077
+
+    be10000_install_check_inherited_lock ||
+        return 1
+
+    be10000_install_check_write_marker_clear ||
+        return 1
+
+    be10000_install_check_ram_tmp || return 1
+
+    printf '%s\n' "$source_sha" |
+        grep -qE '^[0-9a-f]{64}$' || return 1
+
+    [ "${source%/*}" = /tmp ] || return 1
+    [ -f "$source" ] || return 1
+    [ ! -L "$source" ] || return 1
+
+    [ "$(readlink -f "$source")" = "$source" ] ||
+        return 1
+
+    [ "$(stat -c '%d' "$source")" = \
+      "$(stat -c '%d' /tmp)" ] || return 1
+
+    actual="$(be10000_install_sha256 "$source")" ||
+        return 1
+
+    [ "$actual" = "$source_sha" ] || return 1
+
+    system="$(be10000_install_detect_system)" ||
+        return 1
+
+    state="$(be10000_install_preflight_locked)" ||
+        return 1
+
+    printf '%s\n' "$state"
+
+    be10000_install_check_universal_target_locked \
+        "$system" "$state" || return 1
+
+    target_mtd="$(be10000_install_check_write_target \
+        "$system" "$state")" || return 1
+
+    flags="$(be10000_install_read_flags "$system")" ||
+        return 1
+
+    printf '%s\n' "$state" |
+        grep -Fxq "BOOT_FLAGS=$flags" || return 1
+
+    case "$system" in
+        stock)
+            command -v nvram >/dev/null 2>&1 ||
+                return 1
+            ;;
+
+        openwrt)
+            command -v fw_printenv >/dev/null 2>&1 ||
+                return 1
+
+            command -v fw_setenv >/dev/null 2>&1 ||
+                return 1
+            ;;
+
+        *)
+            return 1
+            ;;
+    esac
+
+    command -v ubiformat >/dev/null 2>&1 ||
+        return 1
+
+    command -v nanddump >/dev/null 2>&1 ||
+        return 1
+
+    # Check persistent ENV before modifying NAND.
+
+    pre_env_work="$(be10000_install_prepare_env_workspace \
+        "$env_verifier" "$env_sha")" || return 1
+
+    if ! be10000_install_activation_env_dry_run_locked \
+        "$system" "$state" "$flags" \
+        "$pre_env_work" "$env_sha"
+    then
+        be10000_install_cleanup_workspace \
+            "$pre_env_work" || return 1
+
+        return 1
+    fi
+
+    be10000_install_cleanup_workspace \
+        "$pre_env_work" || return 1
+
+    echo "COMBINED_PRE_WRITE_ENV=PASS"
+
+    # Prepare the actual activation workspace before writing.
+
+    env_work="$(be10000_install_prepare_env_workspace \
+        "$env_verifier" "$env_sha")" || return 1
+
+    if ! work="$(be10000_install_prepare_workspace \
+        "$image" "$expected" \
+        "$verifier" "$verifier_sha")"
+    then
+        be10000_install_cleanup_workspace \
+            "$env_work" || return 1
+
+        return 1
+    fi
+
+    printf 'COMBINED_IMAGE_WORKSPACE=%s\n' "$work"
+    printf 'COMBINED_ENV_WORKSPACE=%s\n' "$env_work"
+
+    if ! (
+        be10000_install_check_universal_target_locked \
+            "$system" "$state" &&
+        [ "$(be10000_install_check_write_target \
+            "$system" "$state")" = "$target_mtd" ] &&
+        be10000_install_check_env_verifier \
+            "$env_work" "$env_sha"
+    ); then
+        local cleanup_rc=0
+
+        be10000_install_cleanup_workspace "$work" ||
+            cleanup_rc=1
+
+        be10000_install_cleanup_workspace "$env_work" ||
+            cleanup_rc=1
+
+        [ "$cleanup_rc" -eq 0 ] ||
+            be10000_install_error \
+                "pre-write workspace cleanup failed"
+
+        return 1
+    fi
+
+    if ! health_before="$(be10000_install_nand_health \
+        "$target_mtd")" ||
+       ! be10000_install_check_nand_health \
+        "$health_before" "$health_before"
+    then
+        local cleanup_rc=0
+
+        be10000_install_cleanup_workspace "$work" ||
+            cleanup_rc=1
+
+        be10000_install_cleanup_workspace "$env_work" ||
+            cleanup_rc=1
+
+        [ "$cleanup_rc" -eq 0 ] ||
+            be10000_install_error \
+                "pre-write workspace cleanup failed"
+
+        return 1
+    fi
+
+    # From this point, failures are handled conservatively.
+    # Preserve workspaces and block retries after a failed
+    # destructive dispatch or interrupted continuation.
+
+    trap '
+        be10000_install_activation_final_uncertain \
+            "combined transaction interrupted" || :
+        exit 1
+    ' HUP INT TERM
+
+    if ! be10000_install_sealed_dispatch \
+        sealed-write "$source" "$source_sha" \
+        "$system" "$state" "$work" \
+        "$expected" "$helper" "$helper_sha" \
+        "$verifier_sha"
+    then
+        be10000_install_activation_final_uncertain \
+            "combined sealed write failed" || :
+
+        printf 'COMBINED_RETAINED_WORKSPACE=%s\n' "$work"
+        printf 'COMBINED_RETAINED_WORKSPACE=%s\n' "$env_work"
+
+        return 1
+    fi
+
+    echo "COMBINED_SEALED_WRITE_VERIFIED=PASS"
+
+    # Continue only after successful sealed write and
+    # logical readback in this transaction.
+
+    if ! (
+        local current health_after
+
+        be10000_install_check_universal_target_locked \
+            "$system" "$state" || return 1
+
+        current="$(be10000_install_check_write_target \
+            "$system" "$state")" || return 1
+
+        [ "$current" = "$target_mtd" ] || return 1
+
+        actual="$(be10000_install_sha256 \
+            "$work/factory.ubi")" || return 1
+
+        [ "$actual" = "$expected" ] || return 1
+
+        actual="$(be10000_install_sha256 \
+            "$work/be10000-ubi-verify")" || return 1
+
+        [ "$actual" = "$verifier_sha" ] || return 1
+
+        health_after="$(be10000_install_nand_health \
+            "$target_mtd")" || return 1
+
+        be10000_install_check_nand_health \
+            "$health_before" "$health_after" ||
+            return 1
+
+        active="$(printf '%s\n' "$state" | awk -F= '
+            $1 == "ACTIVE_SLOT" && NF == 2 {
+                print $2
+                n++
+            }
+            END {
+                if (n != 1)
+                    exit 1
+            }
+        ')" || return 1
+
+        target="$(printf '%s\n' "$state" | awk -F= '
+            $1 == "TARGET_SLOT" && NF == 2 {
+                print $2
+                n++
+            }
+            END {
+                if (n != 1)
+                    exit 1
+            }
+        ')" || return 1
+
+        flags="$(be10000_install_read_flags "$system")" ||
+            return 1
+
+        printf '%s\n' "$state" |
+            grep -Fxq "BOOT_FLAGS=$flags" || return 1
+
+        pending="$(be10000_install_activation_expected \
+            "$active" "$target" "$flags")" ||
+            return 1
+
+        be10000_install_check_env_verifier \
+            "$env_work" "$env_sha" || return 1
+
+        be10000_install_check_inherited_lock ||
+            return 1
+
+        echo "COMBINED_TARGET_IDENTITY=PASS"
+        echo "COMBINED_IMAGE_IDENTITY=PASS"
+        echo "COMBINED_POST_WRITE_STATE=PASS"
+
+        printf 'COMBINED_VERIFIED_TARGET=%s\n' "$target_mtd"
+        printf 'COMBINED_VERIFIED_IMAGE=%s\n' "$expected"
+
+        # The caller has completed sealed write and logical
+        # readback under this same uninterrupted lock.
+
+        echo "COMBINED_READBACK_REUSED=PASS"
+
+        be10000_install_activation_backend_locked \
+            "$system" "$state" \
+            "$active" "$target" "$flags" \
+            "$env_work" "$env_sha" ||
+            return 1
+
+        actual="$(be10000_install_read_flags \
+            "$system")" || return 1
+
+        [ "$actual" = "$pending" ] || return 1
+
+        be10000_install_check_activation_pending \
+            "$active" "$target" "$actual" ||
+            return 1
+
+        be10000_install_check_inherited_lock ||
+            return 1
+
+        be10000_install_check_write_marker_clear ||
+            return 1
+
+        be10000_install_check_markers || return 1
+
+        printf 'COMBINED_ACTIVATION_FLAGS=%s\n' "$actual"
+
+        echo "COMBINED_ACTIVATION=PASS"
+    ); then
+        be10000_install_activation_final_uncertain \
+            "combined activation continuation failed" || :
+
+        printf 'COMBINED_RETAINED_WORKSPACE=%s\n' "$work"
+        printf 'COMBINED_RETAINED_WORKSPACE=%s\n' "$env_work"
+
+        return 1
+    fi
+
+    local cleanup_rc=0
+
+    be10000_install_cleanup_workspace "$work" ||
+        cleanup_rc=1
+
+    be10000_install_cleanup_workspace "$env_work" ||
+        cleanup_rc=1
+
+    if [ "$cleanup_rc" -ne 0 ]; then
+        be10000_install_activation_final_uncertain \
+            "combined workspace cleanup failed" || :
+
+        return 1
+    fi
+
+    # Final validation after successful ENV commit and cleanup.
+    # Preserve expected flags in the transaction shell.
+
+    active="$(printf '%s\n' "$state" |
+        awk -F= '$1 == "ACTIVE_SLOT" {print $2}')" ||
+        {
+            be10000_install_activation_final_uncertain \
+                "cannot recover final active slot" || :
+            return 1
+        }
+
+    target="$(be10000_install_other_slot "$active")" ||
+        {
+            be10000_install_activation_final_uncertain \
+                "cannot recover final target slot" || :
+            return 1
+        }
+
+    pending="$(be10000_install_activation_expected \
+        "$active" "$target" "$flags")" ||
+        {
+            be10000_install_activation_final_uncertain \
+                "cannot recover expected activation flags" || :
+            return 1
+        }
+
+    if ! (
+        be10000_install_check_inherited_lock &&
+        be10000_install_check_write_marker_clear &&
+        be10000_install_check_markers &&
+        be10000_install_check_upgrade_idle "$system" &&
+        [ "$(be10000_install_detect_system)" = "$system" ] &&
+        actual="$(be10000_install_read_flags "$system")" &&
+        [ "$actual" = "$pending" ] &&
+        be10000_install_check_activation_pending \
+            "$active" "$target" "$actual"
+    ); then
+        be10000_install_activation_final_uncertain \
+            "combined final state validation failed" || :
+
+        return 1
+    fi
+
+    trap - HUP INT TERM
+
+    printf 'COMBINED_FINAL_FLAGS=%s\n' "$pending"
+
+    echo "COMBINED_WORKSPACE_CLEANUP=PASS"
+    echo "COMBINED_TRANSACTION=PASS"
+    echo "REBOOT=NOT_PERFORMED"
+
+    return 0
+)
+
+
+
+# Complete read-only installation readiness check.
+# The shared A/B lock is retained for all checks.
+# No NAND write, ENV commit or reboot.
+
+be10000_install_check_locked() (
+    local source source_sha image expected
+    local verifier verifier_sha helper helper_sha
+    local env_verifier env_sha
+    local system state current flags
+    local active target target_mtd pending health
+    local env_work rc
+
+    [ "$#" -eq 10 ] || return 1
+    [ "$(id -u)" = 0 ] || return 1
+
+    source="$1"
+    source_sha="$2"
+    image="$3"
+    expected="$4"
+    verifier="$5"
+    verifier_sha="$6"
+    helper="$7"
+    helper_sha="$8"
+    env_verifier="$9"
+    env_sha="${10}"
+
+    umask 077
+
+    be10000_install_check_inherited_lock ||
+        return 1
+
+    be10000_install_check_write_marker_clear ||
+        return 1
+
+    be10000_install_check_ram_tmp || return 1
+
+    system="$(be10000_install_detect_system)" ||
+        return 1
+
+    state="$(be10000_install_preflight_locked)" ||
+        return 1
+
+    printf '%s\n' "$state"
+
+    be10000_install_check_universal_target_locked \
+        "$system" "$state" || return 1
+
+    target_mtd="$(be10000_install_check_write_target \
+        "$system" "$state")" || return 1
+
+    flags="$(be10000_install_read_flags "$system")" ||
+        return 1
+
+    printf '%s\n' "$state" |
+        grep -Fxq "BOOT_FLAGS=$flags" || return 1
+
+    active="$(printf '%s\n' "$state" |
+        awk -F= '
+            $1 == "ACTIVE_SLOT" && NF == 2 {
+                print $2
+                n++
+            }
+            END {
+                if (n != 1)
+                    exit 1
+            }
+        ')" || return 1
+
+    target="$(be10000_install_other_slot "$active")" ||
+        return 1
+
+    pending="$(be10000_install_activation_expected \
+        "$active" "$target" "$flags")" ||
+        return 1
+
+    case "$system" in
+        stock)
+            command -v nvram >/dev/null 2>&1 ||
+                return 1
+            ;;
+
+        openwrt)
+            command -v fw_printenv >/dev/null 2>&1 ||
+                return 1
+
+            command -v fw_setenv >/dev/null 2>&1 ||
+                return 1
+            ;;
+
+        *)
+            return 1
+            ;;
+    esac
+
+    command -v ubiformat >/dev/null 2>&1 ||
+        return 1
+
+    command -v nanddump >/dev/null 2>&1 ||
+        return 1
+
+    echo "CHECK_REQUIRED_TOOLS=PASS"
+
+    health="$(be10000_install_nand_health \
+        "$target_mtd")" || return 1
+
+    be10000_install_check_nand_health \
+        "$health" "$health" || return 1
+
+    echo "CHECK_TARGET_NAND_HEALTH=PASS"
+
+    # Validate the sealed image without writing NAND.
+
+    be10000_install_sealed_transaction_locked \
+        sealed-dry-run \
+        "$source" "$source_sha" \
+        "$image" "$expected" \
+        "$verifier" "$verifier_sha" \
+        "$helper" "$helper_sha" ||
+        return 1
+
+    echo "CHECK_SEALED_INPUT=PASS"
+
+    # Validate persistent ENV without changing any flags.
+
+    env_work="$(be10000_install_prepare_env_workspace \
+        "$env_verifier" "$env_sha")" || return 1
+
+    rc=0
+
+    be10000_install_activation_env_dry_run_locked \
+        "$system" "$state" "$flags" \
+        "$env_work" "$env_sha" ||
+        rc=$?
+
+    if ! be10000_install_cleanup_workspace "$env_work"; then
+        be10000_install_error \
+            "read-only check ENV workspace cleanup failed"
+        return 1
+    fi
+
+    [ "$rc" -eq 0 ] || return 1
+
+    echo "CHECK_PERSISTENT_ENV=PASS"
+
+    # Verify that the complete readiness check did not
+    # change the system state or selected target.
+
+    be10000_install_check_universal_target_locked \
+        "$system" "$state" || return 1
+
+    current="$(be10000_install_check_write_target \
+        "$system" "$state")" || return 1
+
+    [ "$current" = "$target_mtd" ] || return 1
+
+    current="$(be10000_install_read_flags "$system")" ||
+        return 1
+
+    [ "$current" = "$flags" ] || return 1
+
+    be10000_install_check_inherited_lock ||
+        return 1
+
+    be10000_install_check_write_marker_clear ||
+        return 1
+
+    be10000_install_check_markers || return 1
+
+    printf 'CHECK_CURRENT_FLAGS=%s\n' "$flags"
+    printf 'CHECK_PLANNED_FLAGS=%s\n' "$pending"
+    printf 'CHECK_TARGET_MTD=%s\n' "$target_mtd"
+
+    echo "CHECK_FINAL_STATE_UNCHANGED=PASS"
+    echo "FULL_READ_ONLY_CHECK=PASS"
+    echo "NAND_WRITE=NOT_PERFORMED"
+    echo "ENV_WRITE=NOT_PERFORMED"
+    echo "REBOOT=NOT_PERFORMED"
+
+    return 0
+)
+
+# Public read-only check entry.
+# Acquire the same lock used by installation and boot control.
+
+be10000_install_check() (
+    local system lock
+
+    [ "$#" -eq 10 ] || return 1
+    [ "$(id -u)" = 0 ] || return 1
+
+    system="$(be10000_install_detect_system)" ||
+        return 1
+
+    case "$system" in
+        openwrt)
+            . /lib/functions/be10000-ab.sh ||
+                return 1
+
+            be10000_ab_locked \
+                be10000_install_check_locked "$@"
+            ;;
+
+        stock)
+            umask 077
+
+            lock=/var/lock/be10000-ab.lock
+
+            [ ! -L "$lock" ] || return 1
+
+            if [ -e "$lock" ]; then
+                [ -f "$lock" ] || return 1
+            fi
+
+            exec 9>>"$lock" || return 1
+
+            flock -n -x 9 || {
+                be10000_install_error \
+                    "another A/B operation is running"
+                return 1
+            }
+
+            be10000_install_check_locked "$@"
+            ;;
+
+        *)
+            return 1
+            ;;
+    esac
+)
+
+# Public library entry for unified installation.
+# Acquire the common A/B lock exactly once and retain it
+# until the complete installation transaction returns.
+#
+# No automatic reboot.
+
+be10000_install_combined() (
+    local system lock
+
+    [ "$#" -eq 10 ] || return 1
+    [ "$(id -u)" = 0 ] || return 1
+
+    system="$(be10000_install_detect_system)" ||
+        return 1
+
+    case "$system" in
+        openwrt)
+            . /lib/functions/be10000-ab.sh ||
+                return 1
+
+            be10000_ab_locked \
+                be10000_install_combined_locked "$@"
+            ;;
+
+        stock)
+            umask 077
+
+            lock=/var/lock/be10000-ab.lock
+
+            [ ! -L "$lock" ] || return 1
+
+            if [ -e "$lock" ]; then
+                [ -f "$lock" ] || return 1
+            fi
+
+            exec 9>>"$lock" || return 1
+
+            flock -n -x 9 || {
+                be10000_install_error \
+                    "another A/B operation is running"
+                return 1
+            }
+
+            be10000_install_combined_locked "$@"
+            ;;
+
+        *)
+            return 1
+            ;;
+    esac
+)
 
 be10000_install_transaction_locked() (
     local mode image expected verifier verifier_sha
