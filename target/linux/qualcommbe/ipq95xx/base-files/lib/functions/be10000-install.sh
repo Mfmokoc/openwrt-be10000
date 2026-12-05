@@ -969,7 +969,10 @@ be10000_install_cleanup_workspace() {
         "$work/be10000-ubi-verify" \
         "$work/be10000-sealed-exec" \
         "$work/be10000-install.sh" \
-        "$work/readback.bin" || return 1
+        "$work/readback.bin" \
+        "$work/be10000-env-verify" \
+        "$work/env-before.bin" \
+        "$work/env-after.bin" || return 1
 
     rmdir "$work" || return 1
 
@@ -1900,6 +1903,1229 @@ be10000_install_clear_write_marker() (
 #
 # No ENV changes or reboot.
 # Not connected to the public transaction entry point yet.
+
+
+# Activation policy: confirmed -> pending.
+# The bootloader selects the trial slot after reboot.
+# No persistent storage operations in these functions.
+
+be10000_install_activation_expected() (
+    local active target flags
+
+    [ "$#" -eq 3 ] || return 1
+
+    active="$1"
+    target="$2"
+    flags="$3"
+
+    case "$active:$target" in
+        0:1|1:0) ;;
+        *) return 1 ;;
+    esac
+
+    [ "$flags" = "$active $active 1 0 0 0" ] || {
+        be10000_install_error \
+            "activation requires clean confirmed boot flags"
+        return 1
+    }
+
+    printf '%s\n' "$active $active 1 1 0 0"
+)
+
+# Generate six CAS triples for the existing OpenWrt ENV backend.
+# Only flag_ota_reboot changes.
+
+be10000_install_activation_transaction() (
+    local active target flags expected
+
+    [ "$#" -eq 3 ] || return 1
+
+    active="$1"
+    target="$2"
+    flags="$3"
+
+    expected="$(be10000_install_activation_expected \
+        "$active" "$target" "$flags")" ||
+        return 1
+
+    [ "$expected" = "$active $active 1 1 0 0" ] ||
+        return 1
+
+    printf '%s %s %s\n' \
+        flag_boot_rootfs "$active" "$active" \
+        flag_last_success "$active" "$active" \
+        flag_boot_success 1 1 \
+        flag_ota_reboot 0 1 \
+        flag_try_sys1_failed 0 0 \
+        flag_try_sys2_failed 0 0
+)
+
+# Validate pending state without requiring confirmed preflight.
+
+be10000_install_check_activation_pending() (
+    local active target actual expected
+
+    [ "$#" -eq 3 ] || return 1
+
+    active="$1"
+    target="$2"
+    actual="$3"
+
+    expected="$(be10000_install_activation_expected \
+        "$active" "$target" \
+        "$active $active 1 0 0 0")" ||
+        return 1
+
+    [ "$actual" = "$expected" ] || {
+        be10000_install_error \
+            "activation ENV readback mismatch"
+        return 1
+    }
+
+    echo "ACTIVATION_PENDING_STATE=PASS"
+)
+
+
+# Independently verify the inactive slot before activation.
+# Caller must retain the shared A/B lock through ENV mutation.
+# No NAND writes or ENV changes are performed here.
+
+be10000_install_activation_verify_locked() (
+    local system state image expected verifier verifier_sha
+    local current target active target_slot flags pending
+    local health_before health_after work rc
+
+    [ "$#" -eq 6 ] || return 1
+    [ "$(id -u)" = 0 ] || return 1
+
+    system="$1"
+    state="$2"
+    image="$3"
+    expected="$4"
+    verifier="$5"
+    verifier_sha="$6"
+
+    case "$system" in
+        stock|openwrt) ;;
+        *) return 1 ;;
+    esac
+
+    be10000_install_check_inherited_lock ||
+        return 1
+
+    be10000_install_check_write_marker_clear ||
+        return 1
+
+    be10000_install_check_upgrade_idle "$system" ||
+        return 1
+
+    [ "$(be10000_install_detect_system)" = "$system" ] ||
+        return 1
+
+    current="$(be10000_install_preflight_locked)" ||
+        return 1
+
+    [ "$current" = "$state" ] || return 1
+
+    active="$(printf '%s\n' "$state" | awk -F= '
+        $1 == "ACTIVE_SLOT" {
+            print $2
+            n++
+        }
+        END {
+            if (n != 1)
+                exit 1
+        }
+    ')" || return 1
+
+    target_slot="$(printf '%s\n' "$state" | awk -F= '
+        $1 == "TARGET_SLOT" {
+            print $2
+            n++
+        }
+        END {
+            if (n != 1)
+                exit 1
+        }
+    ')" || return 1
+
+    flags="$(printf '%s\n' "$state" | awk -F= '
+        $1 == "BOOT_FLAGS" {
+            print $2
+            n++
+        }
+        END {
+            if (n != 1)
+                exit 1
+        }
+    ')" || return 1
+
+    pending="$(be10000_install_activation_expected \
+        "$active" "$target_slot" "$flags")" ||
+        return 1
+
+    target="$(be10000_install_check_write_target \
+        "$system" "$state")" || return 1
+
+    health_before="$(be10000_install_nand_health \
+        "$target")" || return 1
+
+    be10000_install_check_nand_health \
+        "$health_before" "$health_before" ||
+        return 1
+
+    printf 'ACTIVATION_ACTIVE_SLOT=%s\n' "$active"
+    printf 'ACTIVATION_TARGET_SLOT=%s\n' "$target_slot"
+    printf 'ACTIVATION_TARGET_MTD=%s\n' "$target"
+    printf 'ACTIVATION_EXPECTED_FLAGS=%s\n' "$pending"
+
+    work="$(be10000_install_prepare_workspace \
+        "$image" "$expected" \
+        "$verifier" "$verifier_sha")" ||
+        return 1
+
+    printf 'ACTIVATION_WORKSPACE=%s\n' "$work"
+
+    rc=0
+
+    be10000_install_verify_readback \
+        "$system" "$state" "$work" \
+        "$expected" "$verifier_sha" ||
+        rc=$?
+
+    if ! be10000_install_cleanup_workspace "$work"; then
+        be10000_install_error \
+            "activation verification workspace cleanup failed"
+        return 1
+    fi
+
+    echo "ACTIVATION_WORKSPACE_CLEANUP=PASS"
+
+    [ "$rc" -eq 0 ] || return 1
+
+    health_after="$(be10000_install_nand_health \
+        "$target")" || return 1
+
+    be10000_install_check_nand_health \
+        "$health_before" "$health_after" ||
+        return 1
+
+    be10000_install_check_write_marker_clear ||
+        return 1
+
+    be10000_install_check_upgrade_idle "$system" ||
+        return 1
+
+    current="$(be10000_install_preflight_locked)" ||
+        return 1
+
+    [ "$current" = "$state" ] || return 1
+
+    current="$(be10000_install_check_write_target \
+        "$system" "$state")" || return 1
+
+    [ "$current" = "$target" ] || return 1
+
+    be10000_install_check_inherited_lock ||
+        return 1
+
+    echo "ACTIVATION_NAND_VERIFIED=PASS"
+    echo "ACTIVATION_STATE_UNCHANGED=PASS"
+    echo "ACTIVATION_VERIFICATION=PASS"
+)
+
+
+# Internal activation backend.
+# Caller must independently verify the target NAND under
+# the same uninterrupted A/B lock before invoking this function.
+# No automatic retries or reboot.
+
+
+# Read-only APPSBLENV snapshot.
+# This function also works after the storage-uncertain marker
+# is created, when ordinary confirmed preflight is prohibited.
+
+be10000_install_env_snapshot_locked() (
+    local system work name env output actual
+    local bad ecc corrected_before corrected_after
+
+    [ "$#" -eq 3 ] || return 1
+    [ "$(id -u)" = 0 ] || return 1
+
+    system="$1"
+    work="$2"
+    name="$3"
+
+    case "$system" in
+        stock|openwrt) ;;
+        *) return 1 ;;
+    esac
+
+    case "$name" in
+        env-before.bin|env-after.bin) ;;
+        *) return 1 ;;
+    esac
+
+    case "$work" in
+        /tmp/be10000-install.*) ;;
+        *) return 1 ;;
+    esac
+
+    [ "${work%/*}" = /tmp ] || return 1
+    [ -d "$work" ] || return 1
+    [ ! -L "$work" ] || return 1
+
+    [ "$(stat -c '%u' "$work")" = 0 ] || return 1
+    [ "$(stat -c '%a' "$work")" = 700 ] || return 1
+
+    [ "$(stat -c '%d' "$work")" = "$(stat -c '%d' /tmp)" ] ||
+        return 1
+
+    be10000_install_check_inherited_lock ||
+        return 1
+
+    be10000_install_check_ram_tmp ||
+        return 1
+
+    [ "$(be10000_install_detect_system)" = "$system" ] ||
+        return 1
+
+    env="$(be10000_install_check_env_mtd)" ||
+        return 1
+
+    # Validated physical ENV location for BE10000 RC01.
+    [ "$env" = mtd17 ] || return 1
+
+    [ -c "/dev/$env" ] || return 1
+    [ ! -L "/dev/$env" ] || return 1
+
+    [ "$(cat "/sys/class/mtd/$env/type")" = nand ] ||
+        return 1
+
+    [ "$(cat "/sys/class/mtd/$env/size")" = 524288 ] ||
+        return 1
+
+    [ "$(cat "/sys/class/mtd/$env/erasesize")" = 131072 ] ||
+        return 1
+
+    [ "$(cat "/sys/class/mtd/$env/writesize")" = 2048 ] ||
+        return 1
+
+    actual="$(be10000_install_devnum "/dev/$env")" ||
+        return 1
+
+    [ "$actual" = "$(cat "/sys/class/mtd/$env/dev")" ] ||
+        return 1
+
+    bad="$(cat "/sys/class/mtd/$env/bad_blocks")" ||
+        return 1
+
+    ecc="$(cat "/sys/class/mtd/$env/ecc_failures")" ||
+        return 1
+
+    [ "$bad" = 0 ] || return 1
+    [ "$ecc" = 0 ] || return 1
+
+    corrected_before="$(cat "/sys/class/mtd/$env/corrected_bits")" ||
+        return 1
+
+    case "$corrected_before" in
+        ''|*[!0-9]*) return 1 ;;
+    esac
+
+    output="$work/$name"
+
+    [ ! -e "$output" ] || return 1
+    [ ! -L "$output" ] || return 1
+
+    umask 077
+
+    command -v nanddump >/dev/null 2>&1 ||
+        return 1
+
+    nanddump --omitoob --bb=padbad \
+        -l 524288 \
+        -f "$output" \
+        "/dev/$env" >&2 ||
+        return 1
+
+    [ -f "$output" ] || return 1
+    [ ! -L "$output" ] || return 1
+
+    [ "$(stat -c '%s' "$output")" = 524288 ] ||
+        return 1
+
+    chmod 400 "$output" || return 1
+
+    [ "$(cat "/sys/class/mtd/$env/bad_blocks")" = 0 ] ||
+        return 1
+
+    [ "$(cat "/sys/class/mtd/$env/ecc_failures")" = 0 ] ||
+        return 1
+
+    corrected_after="$(cat "/sys/class/mtd/$env/corrected_bits")" ||
+        return 1
+
+    case "$corrected_after" in
+        ''|*[!0-9]*) return 1 ;;
+    esac
+
+    [ "$corrected_after" -ge "$corrected_before" ] ||
+        return 1
+
+    actual="$(be10000_install_sha256 "$output")" ||
+        return 1
+
+    printf 'ENV_SNAPSHOT_FILE=%s\n' "$name"
+    printf 'ENV_SNAPSHOT_SHA256=%s\n' "$actual"
+    printf 'ENV_CORRECTED_BEFORE=%s\n' "$corrected_before"
+    printf 'ENV_CORRECTED_AFTER=%s\n' "$corrected_after"
+
+    be10000_install_check_inherited_lock ||
+        return 1
+
+    echo "ENV_SNAPSHOT_NAND_HEALTH=PASS"
+    echo "ENV_SNAPSHOT=PASS"
+)
+
+# Validate the private, trusted ENV verifier before execution.
+
+be10000_install_check_env_verifier() (
+    local work expected binary actual
+
+    [ "$#" -eq 2 ] || return 1
+
+    work="$1"
+    expected="$2"
+
+    printf '%s\n' "$expected" |
+        grep -qE '^[0-9a-f]{64}$' || return 1
+
+    case "$work" in
+        /tmp/be10000-install.*) ;;
+        *) return 1 ;;
+    esac
+
+    [ "${work%/*}" = /tmp ] || return 1
+    [ -d "$work" ] || return 1
+    [ ! -L "$work" ] || return 1
+
+    [ "$(stat -c '%u' "$work")" = 0 ] || return 1
+    [ "$(stat -c '%a' "$work")" = 700 ] || return 1
+
+    [ "$(stat -c '%d' "$work")" = "$(stat -c '%d' /tmp)" ] ||
+        return 1
+
+    binary="$work/be10000-env-verify"
+
+    [ -f "$binary" ] || return 1
+    [ ! -L "$binary" ] || return 1
+
+    [ "$(stat -c '%u' "$binary")" = 0 ] || return 1
+    [ "$(stat -c '%a' "$binary")" = 500 ] || return 1
+
+    [ "$(stat -c '%d' "$binary")" = "$(stat -c '%d' /tmp)" ] ||
+        return 1
+
+    actual="$(be10000_install_sha256 "$binary")" ||
+        return 1
+
+    [ "$actual" = "$expected" ] || return 1
+
+    echo "ENV_VERIFIER_INTEGRITY=PASS"
+)
+
+be10000_install_activation_backend_locked() (
+    local system state active target flags
+    local expected current actual transaction marker
+    local work env_sha before_sha result
+
+    [ "$#" -eq 7 ] || return 1
+    [ "$(id -u)" = 0 ] || return 1
+
+    system="$1"
+    state="$2"
+    active="$3"
+    target="$4"
+    flags="$5"
+    work="$6"
+    env_sha="$7"
+
+    set -f
+    umask 077
+
+    case "$system" in
+        stock)
+            command -v nvram >/dev/null 2>&1 ||
+                return 1
+            ;;
+
+        openwrt)
+            command -v fw_printenv >/dev/null 2>&1 ||
+                return 1
+
+            command -v fw_setenv >/dev/null 2>&1 ||
+                return 1
+            ;;
+
+        *)
+            return 1
+            ;;
+    esac
+
+    expected="$(be10000_install_activation_expected \
+        "$active" "$target" "$flags")" ||
+        return 1
+
+    be10000_install_check_inherited_lock ||
+        return 1
+
+    be10000_install_check_write_marker_clear ||
+        return 1
+
+    be10000_install_check_ram_tmp ||
+        return 1
+
+    [ "$(be10000_install_detect_system)" = "$system" ] ||
+        return 1
+
+    be10000_install_check_upgrade_idle "$system" ||
+        return 1
+
+    current="$(be10000_install_preflight_locked)" ||
+        return 1
+
+    [ "$current" = "$state" ] || return 1
+
+    local required
+
+    for required in \
+        "SYSTEM=$system" \
+        "ACTIVE_SLOT=$active" \
+        "TARGET_SLOT=$target" \
+        "BOOT_FLAGS=$flags" \
+        PREFLIGHT=PASS
+    do
+        printf '%s\n' "$state" |
+            grep -Fxq "$required" || return 1
+    done
+
+    be10000_install_check_write_target \
+        "$system" "$state" >/dev/null ||
+        return 1
+
+    actual="$(be10000_install_read_flags "$system")" ||
+        return 1
+
+    [ "$actual" = "$flags" ] || return 1
+
+    transaction="$(be10000_install_activation_transaction \
+        "$active" "$target" "$flags")" ||
+        return 1
+
+    set -- $transaction
+
+    [ "$#" -eq 18 ] || return 1
+
+    marker=/tmp/be10000-ab-storage-uncertain
+
+    [ ! -e "$marker" ] || return 1
+    [ ! -L "$marker" ] || return 1
+
+    printf 'ACTIVATION_SYSTEM=%s\n' "$system"
+    printf 'ACTIVATION_FLAGS_BEFORE=%s\n' "$flags"
+    printf 'ACTIVATION_FLAGS_EXPECTED=%s\n' "$expected"
+
+    be10000_install_check_env_verifier \
+        "$work" "$env_sha" || return 1
+
+    be10000_install_env_snapshot_locked \
+        "$system" "$work" env-before.bin ||
+        return 1
+
+    result="$("$work/be10000-env-verify" check \
+        "$work/env-before.bin" "$flags")" ||
+        return 1
+
+    printf '%s\n' "$result"
+
+    printf '%s\n' "$result" |
+        grep -Fxq 'ENV_CHECK=PASS' || return 1
+
+    printf '%s\n' "$result" |
+        grep -Fxq 'PERSISTENT_ENV_FLAGS=PASS' ||
+        return 1
+
+    before_sha="$(be10000_install_sha256 \
+        "$work/env-before.bin")" || return 1
+
+    echo "PERSISTENT_ENV_BEFORE=PASS"
+
+    current="$(be10000_install_preflight_locked)" ||
+        return 1
+
+    [ "$current" = "$state" ] || return 1
+
+    echo "ACTIVATION_ENV_PREFLIGHT=PASS"
+
+    (
+        set -C
+        printf '%s\n' "activation in progress" > "$marker"
+    ) || return 1
+
+    [ -f "$marker" ] || return 1
+    [ ! -L "$marker" ] || return 1
+    [ "$(stat -c '%u' "$marker")" = 0 ] || return 1
+    [ "$(stat -c '%a' "$marker")" = 600 ] || return 1
+
+    echo "ACTIVATION_STORAGE_MARKER_CREATED=PASS"
+
+    # No confirmed preflight after creating the marker:
+    # the marker intentionally blocks ordinary transactions.
+
+    be10000_install_check_inherited_lock ||
+        return 1
+
+    be10000_install_check_upgrade_idle "$system" ||
+        return 1
+
+    actual="$(be10000_install_read_flags "$system")" ||
+        return 1
+
+    [ "$actual" = "$flags" ] || return 1
+
+    be10000_install_check_env_verifier \
+        "$work" "$env_sha" || return 1
+
+    [ "$(be10000_install_sha256 "$work/env-before.bin")" = \
+        "$before_sha" ] || return 1
+
+    echo "ACTIVATION_ENV_WRITE_STARTED"
+
+    case "$system" in
+        stock)
+            # STOCK has no project CAS implementation.
+            # Change only the OTA request flag.
+
+            if ! nvram set flag_ota_reboot=1; then
+                be10000_install_error \
+                    "STOCK nvram set failed; retry prohibited"
+                return 1
+            fi
+
+            actual="$(be10000_install_read_flags stock)" ||
+                return 1
+
+            [ "$actual" = "$expected" ] || {
+                be10000_install_error \
+                    "STOCK staged flags mismatch"
+                return 1
+            }
+
+            echo "STOCK_STAGED_FLAGS=PASS"
+
+            if ! nvram commit; then
+                be10000_install_error \
+                    "STOCK nvram commit failed; retry prohibited"
+                return 1
+            fi
+
+            echo "STOCK_NVRAM_COMMIT=PASS"
+            ;;
+
+        openwrt)
+            if ! fw_setenv --strict-config --cas "$@"; then
+                be10000_install_error \
+                    "activation CAS failed; retry prohibited"
+                return 1
+            fi
+
+            echo "OPENWRT_ACTIVATION_CAS=PASS"
+            ;;
+
+        *)
+            return 1
+            ;;
+    esac
+
+    actual="$(be10000_install_read_flags "$system")" ||
+        return 1
+
+    printf 'ACTIVATION_FLAGS_AFTER=%s\n' "$actual"
+
+    be10000_install_check_activation_pending \
+        "$active" "$target" "$actual" ||
+        return 1
+
+    [ "$(be10000_install_detect_system)" = "$system" ] ||
+        return 1
+
+    be10000_install_check_inherited_lock ||
+        return 1
+
+    [ -f "$marker" ] || return 1
+    [ ! -L "$marker" ] || return 1
+
+    [ "$(cat "$marker")" = "activation in progress" ] ||
+        return 1
+
+    be10000_install_env_snapshot_locked \
+        "$system" "$work" env-after.bin ||
+        return 1
+
+    be10000_install_check_env_verifier \
+        "$work" "$env_sha" || return 1
+
+    [ "$(be10000_install_sha256 "$work/env-before.bin")" = \
+        "$before_sha" ] || return 1
+
+    result="$("$work/be10000-env-verify" compare-activation \
+        "$work/env-before.bin" \
+        "$work/env-after.bin" "$active")" ||
+        return 1
+
+    printf '%s\n' "$result"
+
+    printf '%s\n' "$result" |
+        grep -Fxq 'ENV_ACTIVATION_COMPARE=PASS' ||
+        return 1
+
+    printf '%s\n' "$result" |
+        grep -Fxq 'ENV_UNRELATED_VARIABLES_UNCHANGED=PASS' ||
+        return 1
+
+    printf '%s\n' "$result" |
+        grep -Fxq 'ENV_CHANGED_VARIABLES=1' ||
+        return 1
+
+    actual="$(be10000_install_read_flags "$system")" ||
+        return 1
+
+    [ "$actual" = "$expected" ] || return 1
+
+    be10000_install_check_inherited_lock ||
+        return 1
+
+    [ -f "$marker" ] || return 1
+    [ ! -L "$marker" ] || return 1
+
+    [ "$(cat "$marker")" = "activation in progress" ] ||
+        return 1
+
+    echo "PERSISTENT_ENV_AFTER=PASS"
+    echo "PERSISTENT_ENV_COMPARE=PASS"
+
+    rm -f "$marker" || return 1
+
+    [ ! -e "$marker" ] || return 1
+    [ ! -L "$marker" ] || return 1
+
+    echo "ACTIVATION_STORAGE_MARKER_CLEARED=PASS"
+    echo "ACTIVATION_ENV_BACKEND=PASS"
+    echo "REBOOT=NOT_PERFORMED"
+)
+
+
+# Unified activation transaction.
+# The shared A/B lock is retained from initial preflight
+# through independent NAND verification and ENV activation.
+# Reboot is always a separate operation.
+
+
+# Prepare an isolated RAM workspace containing a trusted
+# ENV verifier. The caller retains the A/B lock.
+
+be10000_install_prepare_env_workspace() (
+    local source expected actual size work
+
+    [ "$#" -eq 2 ] || return 1
+    [ "$(id -u)" = 0 ] || return 1
+
+    source="$1"
+    expected="$2"
+
+    be10000_install_check_inherited_lock >&2 ||
+        return 1
+
+    be10000_install_check_ram_tmp ||
+        return 1
+
+    printf '%s\n' "$expected" |
+        grep -qE '^[0-9a-f]{64}$' || return 1
+
+    [ "${source%/*}" = /tmp ] || return 1
+    [ -f "$source" ] || return 1
+    [ ! -L "$source" ] || return 1
+
+    [ "$(readlink -f "$source")" = "$source" ] ||
+        return 1
+
+    [ "$(stat -c '%d' "$source")" = "$(stat -c '%d' /tmp)" ] ||
+        return 1
+
+    size="$(stat -c '%s' "$source")" ||
+        return 1
+
+    case "$size" in
+        ''|*[!0-9]*) return 1 ;;
+    esac
+
+    [ "$size" -gt 0 ] || return 1
+    [ "$size" -le 1048576 ] || return 1
+
+    actual="$(be10000_install_sha256 "$source")" ||
+        return 1
+
+    [ "$actual" = "$expected" ] || {
+        be10000_install_error "ENV verifier source SHA256 mismatch"
+        return 1
+    }
+
+    umask 077
+
+    work="$(mktemp -d /tmp/be10000-install.XXXXXX)" ||
+        return 1
+
+    if ! (
+        chmod 700 "$work" &&
+        cp "$source" "$work/be10000-env-verify" &&
+        chmod 500 "$work/be10000-env-verify" &&
+        be10000_install_check_env_verifier \
+            "$work" "$expected" >&2
+    ); then
+        be10000_install_cleanup_workspace "$work" ||
+            be10000_install_error \
+                "ENV workspace cleanup failed"
+
+        return 1
+    fi
+
+    echo "ENV_WORKSPACE_PREPARED=PASS" >&2
+
+    printf '%s\n' "$work"
+)
+
+# Read-only persistent ENV validation for activation dry-run.
+
+be10000_install_activation_env_dry_run_locked() (
+    local system state flags work env_sha
+    local actual result current
+
+    [ "$#" -eq 5 ] || return 1
+
+    system="$1"
+    state="$2"
+    flags="$3"
+    work="$4"
+    env_sha="$5"
+
+    be10000_install_check_inherited_lock ||
+        return 1
+
+    be10000_install_check_write_marker_clear ||
+        return 1
+
+    be10000_install_check_upgrade_idle "$system" ||
+        return 1
+
+    current="$(be10000_install_preflight_locked)" ||
+        return 1
+
+    [ "$current" = "$state" ] || return 1
+
+    be10000_install_check_env_verifier \
+        "$work" "$env_sha" || return 1
+
+    be10000_install_env_snapshot_locked \
+        "$system" "$work" env-before.bin ||
+        return 1
+
+    result="$("$work/be10000-env-verify" check \
+        "$work/env-before.bin" "$flags")" ||
+        return 1
+
+    printf '%s\n' "$result"
+
+    printf '%s\n' "$result" |
+        grep -Fxq 'ENV_CHECK=PASS' || return 1
+
+    printf '%s\n' "$result" |
+        grep -Fxq 'PERSISTENT_ENV_FLAGS=PASS' ||
+        return 1
+
+    be10000_install_check_env_verifier \
+        "$work" "$env_sha" || return 1
+
+    actual="$(be10000_install_read_flags "$system")" ||
+        return 1
+
+    [ "$actual" = "$flags" ] || return 1
+
+    current="$(be10000_install_preflight_locked)" ||
+        return 1
+
+    [ "$current" = "$state" ] || return 1
+
+    be10000_install_check_inherited_lock ||
+        return 1
+
+    echo "PERSISTENT_ENV_BEFORE=PASS"
+    echo "ACTIVATION_ENV_DRY_RUN=PASS"
+)
+
+
+# Fail closed when activation has already modified ENV
+# but a subsequent transaction check cannot be completed.
+
+be10000_install_activation_final_uncertain() (
+    local marker
+
+    marker=/tmp/be10000-ab-storage-uncertain
+
+    umask 077
+
+    if [ ! -e "$marker" ] && [ ! -L "$marker" ]; then
+        (
+            set -C
+            printf '%s\n' "activation final state uncertain" \
+                > "$marker"
+        ) || be10000_install_error \
+            "cannot create final uncertainty marker"
+    fi
+
+    be10000_install_error "$*; no retry or reboot"
+
+    return 1
+)
+
+be10000_install_activation_transaction_locked() (
+    local mode image expected verifier verifier_sha
+    local system state current active target flags pending
+    local env_verifier env_sha work rc
+
+    [ "$#" -eq 7 ] || return 1
+    [ "$(id -u)" = 0 ] || return 1
+
+    mode="$1"
+    image="$2"
+    expected="$3"
+    verifier="$4"
+    verifier_sha="$5"
+    env_verifier="$6"
+    env_sha="$7"
+
+    case "$mode" in
+        activation-dry-run|activate) ;;
+        *) return 1 ;;
+    esac
+
+    be10000_install_check_inherited_lock ||
+        return 1
+
+    be10000_install_check_write_marker_clear ||
+        return 1
+
+    be10000_install_check_ram_tmp ||
+        return 1
+
+    system="$(be10000_install_detect_system)" ||
+        return 1
+
+    be10000_install_check_upgrade_idle "$system" ||
+        return 1
+
+    state="$(be10000_install_preflight_locked)" ||
+        return 1
+
+    printf '%s\n' "$state"
+
+    active="$(printf '%s\n' "$state" | awk -F= '
+        $1 == "ACTIVE_SLOT" && NF == 2 {
+            print $2
+            n++
+        }
+        END {
+            if (n != 1)
+                exit 1
+        }
+    ')" || return 1
+
+    target="$(printf '%s\n' "$state" | awk -F= '
+        $1 == "TARGET_SLOT" && NF == 2 {
+            print $2
+            n++
+        }
+        END {
+            if (n != 1)
+                exit 1
+        }
+    ')" || return 1
+
+    flags="$(be10000_install_read_flags "$system")" ||
+        return 1
+
+    printf '%s\n' "$state" |
+        grep -Fxq "BOOT_FLAGS=$flags" || return 1
+
+    pending="$(be10000_install_activation_expected \
+        "$active" "$target" "$flags")" ||
+        return 1
+
+    # Temporary restriction for the first hardware
+    # activation test. Keep the known-good STOCK slot.
+
+    if [ "$mode" = activate ]; then
+        local required
+
+        [ "$system" = stock ] || return 1
+
+        for required in \
+            SYSTEM=stock \
+            ACTIVE_SLOT=0 \
+            TARGET_SLOT=1 \
+            ACTIVE_MTD=mtd24 \
+            TARGET_MTD=mtd25 \
+            ENV_MTD=mtd17 \
+            ACTIVE_UBI=ubi0 \
+            'BOOT_FLAGS=0 0 1 0 0 0' \
+            PREFLIGHT=PASS
+        do
+            printf '%s\n' "$state" |
+                grep -Fxq "$required" || return 1
+        done
+
+        echo "HARDWARE_ACTIVATION_GUARD=PASS"
+    fi
+
+    echo "ACTIVATION_LOCKED_PREFLIGHT=PASS"
+
+    be10000_install_activation_verify_locked \
+        "$system" "$state" \
+        "$image" "$expected" \
+        "$verifier" "$verifier_sha" ||
+        return 1
+
+    be10000_install_check_inherited_lock ||
+        return 1
+
+    be10000_install_check_write_marker_clear ||
+        return 1
+
+    be10000_install_check_upgrade_idle "$system" ||
+        return 1
+
+    current="$(be10000_install_preflight_locked)" ||
+        return 1
+
+    [ "$current" = "$state" ] || return 1
+
+    current="$(be10000_install_read_flags "$system")" ||
+        return 1
+
+    [ "$current" = "$flags" ] || return 1
+
+    work="$(be10000_install_prepare_env_workspace \
+        "$env_verifier" "$env_sha")" ||
+        return 1
+
+    printf 'ACTIVATION_ENV_WORKSPACE=%s\n' "$work"
+
+    rc=0
+
+    case "$mode" in
+        activation-dry-run)
+            be10000_install_activation_env_dry_run_locked \
+                "$system" "$state" "$flags" \
+                "$work" "$env_sha" ||
+                rc=$?
+            ;;
+
+        activate)
+            be10000_install_activation_backend_locked \
+                "$system" "$state" \
+                "$active" "$target" "$flags" \
+                "$work" "$env_sha" ||
+                rc=$?
+
+            if [ "$rc" -ne 0 ]; then
+                if [ -e /tmp/be10000-ab-storage-uncertain ] ||
+                   [ -L /tmp/be10000-ab-storage-uncertain ]; then
+
+                    printf 'ACTIVATION_RETAINED_WORKSPACE=%s\n' \
+                        "$work"
+
+                    be10000_install_error \
+                        "ENV state uncertain; no retry or reboot"
+
+                    return 1
+                fi
+            else
+                current="$(be10000_install_read_flags \
+                    "$system")" || rc=1
+
+                if [ "$current" != "$pending" ]; then
+                    rc=1
+                fi
+
+                if ! be10000_install_check_inherited_lock; then
+                    rc=1
+                fi
+
+                if [ "$rc" -ne 0 ]; then
+                    (
+                        umask 077
+                        set -C
+                        printf '%s\n' \
+                            "activation final state uncertain" \
+                            > /tmp/be10000-ab-storage-uncertain
+                    ) || be10000_install_error \
+                        "cannot create final uncertainty marker"
+
+                    printf 'ACTIVATION_RETAINED_WORKSPACE=%s\n' \
+                        "$work"
+
+                    be10000_install_error \
+                        "final activation validation failed"
+
+                    return 1
+                fi
+            fi
+            ;;
+
+        *)
+            rc=1
+            ;;
+    esac
+
+    if ! be10000_install_cleanup_workspace "$work"; then
+        if [ "$mode" = activate ] && [ "$rc" -eq 0 ]; then
+            be10000_install_activation_final_uncertain \
+                "activation cleanup failed"
+        fi
+
+        be10000_install_error \
+            "activation ENV workspace cleanup failed"
+
+        return 1
+    fi
+
+    echo "ACTIVATION_ENV_WORKSPACE_CLEANUP=PASS"
+
+    [ "$rc" -eq 0 ] || return 1
+
+    if [ "$mode" = activate ]; then
+        if ! (
+            be10000_install_check_inherited_lock &&
+            [ ! -e /tmp/be10000-ab-storage-uncertain ] &&
+            [ ! -L /tmp/be10000-ab-storage-uncertain ] &&
+            be10000_install_check_write_marker_clear &&
+            be10000_install_check_upgrade_idle "$system" &&
+            [ "$(be10000_install_detect_system)" = "$system" ] &&
+            actual="$(be10000_install_read_flags "$system")" &&
+            be10000_install_check_activation_pending \
+                "$active" "$target" "$actual"
+        ); then
+            be10000_install_activation_final_uncertain \
+                "post-cleanup activation validation failed"
+
+            return 1
+        fi
+
+        printf 'ACTIVATION_FINAL_FLAGS=%s\n' "$pending"
+
+        echo "ACTIVATION_TRANSACTION=PASS"
+        echo "REBOOT=NOT_PERFORMED"
+
+        return 0
+    fi
+
+    be10000_install_check_inherited_lock ||
+        return 1
+
+    be10000_install_check_write_marker_clear ||
+        return 1
+
+    be10000_install_check_upgrade_idle "$system" ||
+        return 1
+
+    current="$(be10000_install_preflight_locked)" ||
+        return 1
+
+    [ "$current" = "$state" ] || return 1
+
+    current="$(be10000_install_read_flags "$system")" ||
+        return 1
+
+    [ "$current" = "$flags" ] || return 1
+
+    echo "ACTIVATION_FINAL_CONFIRMED_STATE=PASS"
+
+    printf 'ACTIVATION_CURRENT_FLAGS=%s\n' "$flags"
+    printf 'ACTIVATION_PLANNED_FLAGS=%s\n' "$pending"
+
+    echo "===== ACTIVATION CAS PLAN ====="
+
+    be10000_install_activation_transaction \
+        "$active" "$target" "$flags" ||
+        return 1
+
+    echo "ACTIVATION_PLAN=PASS"
+    echo "ENV_WRITE=NOT_PERFORMED"
+    echo "REBOOT=NOT_PERFORMED"
+    echo "ACTIVATION_DRY_RUN=PASS"
+)
+
+# Public activation entry point.
+# Use the same lock as installer and existing boot control.
+
+be10000_install_activate() (
+    local system lock
+
+    [ "$#" -eq 7 ] || return 1
+    [ "$(id -u)" = 0 ] || return 1
+
+    case "$1" in
+        activation-dry-run|activate) ;;
+        *) return 1 ;;
+    esac
+
+    system="$(be10000_install_detect_system)" ||
+        return 1
+
+    case "$system" in
+        openwrt)
+            . /lib/functions/be10000-ab.sh ||
+                return 1
+
+            be10000_ab_locked \
+                be10000_install_activation_transaction_locked \
+                "$@"
+            ;;
+
+        stock)
+            umask 077
+
+            lock=/var/lock/be10000-ab.lock
+
+            [ ! -L "$lock" ] || return 1
+
+            if [ -e "$lock" ]; then
+                [ -f "$lock" ] || return 1
+            fi
+
+            exec 9>>"$lock" || return 1
+
+            flock -n -x 9 || return 1
+
+            be10000_install_activation_transaction_locked \
+                "$@"
+            ;;
+
+        *)
+            return 1
+            ;;
+    esac
+)
 
 be10000_install_write_backend_locked() (
     local system state work expected verifier_sha
