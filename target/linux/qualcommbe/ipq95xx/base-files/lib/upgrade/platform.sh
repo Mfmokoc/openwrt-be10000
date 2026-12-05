@@ -7,7 +7,7 @@ RAMFS_COPY_DATA='/etc/fw_env.config /var/lock/fw_printenv.lock'
 platform_check_image() {
 	if [ "$(board_name)" = "xiaomi,be10000" ]; then
 		echo "BE10000 DEV-B: sysupgrade disabled" >&2
-		return 1
+		return 74
 	fi
 
 	return 0;
