@@ -150,6 +150,14 @@ switch_to_ramfs() {
                 flock -n -x 9 || exit 75
         fi
 
+
+        if [ "${BE10000_MANAGED_UPGRADE:-0}" = 1 ] &&
+           [ "${UPGRADE_OPT_USE_CURR_PART:-0}" = 1 ]; then
+                cd / || exit 75
+                v "BE10000: deferring old root release to RAMFS shell"
+                return 0
+        fi
+
         /bin/mount -o remount,ro /mnt || {
                 if [ "${BE10000_MANAGED_UPGRADE:-0}" = 1 ]; then
                         v "BE10000: old root remount failed"

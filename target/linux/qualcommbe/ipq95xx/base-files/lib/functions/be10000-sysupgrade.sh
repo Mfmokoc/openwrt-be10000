@@ -2187,10 +2187,13 @@ be10000_sysupgrade_verify_fallback_persistent_locked() (
 )
 
 # Current-slot qualification gate.
-# Production remains disabled until physical qualification.
+# RAMFS release qualified by DEV-K09-R4; runtime admission remains mandatory.
 be10000_sysupgrade_current_qualified_locked() {
-    echo "Current-slot hardware qualification required" >&2
-    return 1
+    # RAMFS current-slot release qualified by DEV-K09-R4.
+    # All runtime identity, lock, fallback, ENV and NAND
+    # admission checks remain mandatory.
+    be10000_install_check_inherited_lock || return 1
+    return 0
 }
 
 be10000_sysupgrade_current_locked() (

@@ -11,7 +11,7 @@
 +    struct blob_attr *options, int force)
 +{
 +    struct blob_attr *opt;
-+    int rem, current = 0, seen = 0;
++    int rem, current = 1, seen = 0;
 +    unsigned int value;
 +
 +    if (!prefix || strcmp(prefix, "/tmp/root") ||

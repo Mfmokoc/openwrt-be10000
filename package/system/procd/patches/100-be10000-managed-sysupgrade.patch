@@ -240,7 +240,7 @@
  			continue;
  		}
  
-@@ -91,21 +268,56 @@
+@@ -91,21 +268,60 @@
  			fprintf(stderr, "Option \"%s\" has unsupported type: %d\n",
  				blobmsg_name(option), blobmsg_type(option));
  			free(name);
@@ -271,6 +271,10 @@
  		free(name);
  	}
  
++	if (root_fd >= 0 && !getenv("UPGRADE_OPT_USE_CURR_PART") &&
++	    setenv("UPGRADE_OPT_USE_CURR_PART", "1", 1))
++		goto handoff_failed;
++
  	execvp(argv[0], argv);
  
 +handoff_failed:
