@@ -523,7 +523,25 @@ HELP
 bootlog_check_ram() {
     local fs
 
-    fs="$(stat -f -c %T /tmp)" || return 1
+    fs="$(awk '
+        $5 == "/tmp" {
+            n++
+            sep=0
+            for (i=7; i<=NF; i++)
+                if ($i == "-") {
+                    sep=i
+                    break
+                }
+            if (!sep || $(sep+1) != "tmpfs" ||
+                $4 != "/" ||
+                $6 !~ /(^|,)rw(,|$)/)
+                bad=1
+        }
+        END {
+            if (n != 1 || bad) exit 1
+            print "tmpfs"
+        }
+    ' /proc/self/mountinfo)" || return 1
 
     [ "$fs" = tmpfs ] || {
         printf '%s\n' "Diagnostic archive requires tmpfs" >&2

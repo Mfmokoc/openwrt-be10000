@@ -1146,7 +1146,6 @@ be10000_sysupgrade_validate_input_locked() (
 
     [ "$(stat -c '%u:%h' "$image")" = 0:1 ] || return 1
     [ "$(stat -c '%d' "$image")" = "$(stat -c '%d' /tmp)" ] || return 1
-    [ "$(stat -f -c '%T' "$image")" = tmpfs ] || return 1
 
     before="$(sha256sum < "$image")" || return 1
     before="${before%% *}"
