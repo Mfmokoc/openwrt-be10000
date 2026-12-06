@@ -2192,7 +2192,7 @@ be10000_sysupgrade_current_qualified_locked() {
     # RAMFS current-slot release qualified by DEV-K09-R4.
     # All runtime identity, lock, fallback, ENV and NAND
     # admission checks remain mandatory.
-    be10000_install_check_inherited_lock || return 1
+    be10000_install_check_inherited_lock >&2 || return 1
     return 0
 }
 
