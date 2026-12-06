@@ -9,8 +9,84 @@ umask 077
 
 WORK=/tmp/be10000-bootlog
 
+bootlog_log() {
+    logger -t be10000-bootlog "$*" || true
+}
+
+bootlog_identity() {
+    local file value
+
+    file=/rom/etc/openwrt_release
+
+    [ -r "$file" ] || return 1
+
+    value="$(sed -n \
+        "s/^DISTRIB_REVISION='\([^']*\)'$/\1/p" \
+        "$file")" || return 1
+
+    case "$value" in
+        ''|*[!a-zA-Z0-9._+-]*) return 1 ;;
+    esac
+
+    [ "${#value}" -le 128 ] || return 1
+
+    printf '%s\n' "$value"
+}
+
+bootlog_normal_boot() {
+    [ ! -e /tmp/.failsafe ] &&
+    [ ! -L /tmp/.failsafe ] &&
+    [ ! -e /tmp/failsafe ] &&
+    [ ! -L /tmp/failsafe ] &&
+    [ -z "${FAILSAFE:-}" ] &&
+    [ -z "${INITRAMFS:-}" ]
+}
+
+bootlog_state_locked() (
+    local active flags state
+
+    set -f
+
+    bootlog_normal_boot || return 1
+    be10000_check_storage_state || return 1
+
+    [ ! -e /tmp/be10000-rollback-pending ] || return 1
+    [ ! -L /tmp/be10000-rollback-pending ] || return 1
+
+    active="$(be10000_check_boot_topology)" || return 1
+    flags="$(be10000_read_boot_flags)" || return 1
+
+    set -- $flags
+    [ "$#" -eq 6 ] || return 1
+
+    state="$(be10000_classify_boot_state \
+        "$active" "$1" "$2" "$3" "$4")" || return 1
+
+    case "$state" in
+        confirmed)
+            ;;
+        trial)
+            be10000_check_confirm_policy \
+                "$active" "$@" || return 1
+            ;;
+        *)
+            return 1
+            ;;
+    esac
+
+    printf 'ACTIVE_SLOT=%s\n' "$active"
+    printf 'BOOT_STATE=%s\n' "$state"
+    printf 'BOOT_FLAGS=%s\n' "$flags"
+)
+
 collect() {
-    echo "===== BE10000 DEV-H-07-R2 ====="
+    echo "===== BE10000 BOOTLOG ====="
+    echo "===== FIRMWARE IDENTITY ====="
+    echo "BUILD=$BUILD"
+    cat /rom/etc/openwrt_release
+    cat /rom/etc/openwrt_version
+    echo "===== BOOT ID ====="
+    cat /proc/sys/kernel/random/boot_id
     echo "STAGE=$1"
 
     echo "===== KERNEL ====="
@@ -85,7 +161,9 @@ collect() {
     cat /etc/fw_env.config
 
     echo "===== BOOT FLAGS ====="
-    be10000_read_boot_flags
+    if ! be10000_ab_locked bootlog_state_locked; then
+        echo "BOOT_STATE=unavailable_or_busy"
+    fi
 
     echo "===== PROCESSES ====="
     cat /proc/loadavg
@@ -146,26 +224,25 @@ collect() {
 
     echo "===== SYSTEM LOG ====="
     logread 2>/dev/null |
-        grep -E 'BE10000-WIFI-GEN: (DEV-H-07-R2 generator entered|new AP configuration verified|create default_radio[0-9]+: radio=radio[0-9]+ disabled=1|(cursor|committed) default_radio[0-9]+: disabled=(0|1|missing|other))$'
+        grep -E 'BE10000-WIFI-GEN: ((DEV-[A-Z0-9-]+ )?generator entered|new AP configuration verified|create default_radio[0-9]+: radio=radio[0-9]+ disabled=1|(cursor|committed) default_radio[0-9]+: disabled=(0|1|missing|other))$'
+    logread 2>/dev/null |
+        grep -E 'be10000-(boottrial|bootconfirm|boothealth|bootlog):' |
+        tail -n 40
+
     echo "===== END OF SNAPSHOT ====="
 }
 
 check_target() {
-    local flags active u
+    local u
 
     be10000_check_board || return 1
     be10000_check_flash_layout || return 1
 
-    active="$(be10000_active_slot_cmdline)" || return 1
-    flags="$(be10000_read_boot_flags)" || return 1
-
-    set -f
-    set -- $flags
-    set +f
-
-    be10000_check_confirm_policy "$active" "$@" || return 1
-
     IDX="$(be10000_mtd_index crash_syslog)" || return 1
+
+    case "$IDX" in
+        ''|*[!0-9]*) return 1 ;;
+    esac
 
     be10000_check_mtd_attr "$IDX" name crash_syslog || return 1
     be10000_check_mtd_attr "$IDX" size 262144 || return 1
@@ -186,36 +263,84 @@ check_target() {
         return 1
 
     DEV="/dev/mtd$IDX"
+    MTD_SYS="/sys/class/mtd/mtd$IDX"
+}
+
+bootlog_nand_health() {
+    local bad ecc corrected value
+
+    bad="$(cat "$MTD_SYS/bad_blocks")" || return 1
+    ecc="$(cat "$MTD_SYS/ecc_failures")" || return 1
+    corrected="$(cat "$MTD_SYS/corrected_bits")" || return 1
+
+    for value in "$bad" "$ecc" "$corrected"; do
+        case "$value" in
+            0) ;;
+            ''|0*|*[!0-9]*) return 1 ;;
+        esac
+
+        [ "${#value}" -le 10 ] || return 1
+        [ "$value" -le 4294967295 ] || return 1
+    done
+
+    [ "$bad" = 0 ] || return 1
+    [ "$ecc" = 0 ] || return 1
+
+    printf '%s\n' "$corrected"
 }
 
 prepare_snapshot() {
     local stage="$1"
+
+    case "$stage" in
+        early|network) ;;
+        *) return 1 ;;
+    esac
+
+    collect "$stage" > "$WORK/$stage.txt.part" 2>&1 ||
+        return 1
+
+    mv "$WORK/$stage.txt.part" "$WORK/$stage.txt" ||
+        return 1
+
+    gzip -c "$WORK/$stage.txt" > "$WORK/$stage.gz.part" ||
+        return 1
+
+    gzip -t "$WORK/$stage.gz.part" || return 1
+
+    mv "$WORK/$stage.gz.part" "$WORK/$stage.gz" ||
+        return 1
+
+    bootlog_log "RAM snapshot ready: $stage"
+}
+
+prepare_block() {
+    local stage="$1"
     local size hash header_size total
 
-    collect "$stage" > "$WORK/snapshot.txt" 2>&1
-
-    gzip -c "$WORK/snapshot.txt" \
-        > "$WORK/snapshot.gz" || return 1
-
-    size="$(wc -c < "$WORK/snapshot.gz")"
-    hash="$(sha256sum "$WORK/snapshot.gz")"
+    size="$(wc -c < "$WORK/$stage.gz")" || return 1
+    hash="$(sha256sum "$WORK/$stage.gz")" || return 1
     hash="${hash%% *}"
+
+    [ "$size" -gt 0 ] || return 1
 
     printf '%s\n' \
         'BE10000-BOOTLOG' \
         'VERSION=1' \
-        'BUILD=DEV-H-07-R2' \
+        "BUILD=$BUILD" \
         "STAGE=$stage" \
         "GZIP_SIZE=$size" \
         "GZIP_SHA256=$hash" \
-        'END_HEADER' > "$WORK/header"
+        'END_HEADER' > "$WORK/header" || return 1
 
-    header_size="$(wc -c < "$WORK/header")"
+    header_size="$(wc -c < "$WORK/header")" ||
+        return 1
+
     total=$((header_size + size))
 
     [ "$total" -le 131072 ] || return 1
 
-    cat "$WORK/header" "$WORK/snapshot.gz" \
+    cat "$WORK/header" "$WORK/$stage.gz" \
         > "$WORK/block.bin" || return 1
 
     dd if="$WORK/blank.bin" bs=1 \
@@ -225,63 +350,139 @@ prepare_snapshot() {
     [ "$(wc -c < "$WORK/block.bin")" -eq 131072 ]
 }
 
-write_snapshot() {
+write_snapshot_locked() {
     local block="$1"
     local stage="$2"
-    local offset
+    local offset corrected_before corrected_ready corrected_after
+    local state
 
-    case "$block" in
-        0|1) ;;
+    case "$block:$stage" in
+        0:early|1:network) ;;
         *) return 1 ;;
     esac
 
+    [ ! -e "$WORK/write-uncertain" ] || return 1
+    [ ! -L "$WORK/write-uncertain" ] || return 1
+
+    state="$(bootlog_state_locked)" || return 1
+
+    printf '%s\n' "$state" \
+        > "$WORK/$stage.write-state" || return 1
+
+    check_target || return 1
+
+    corrected_before="$(bootlog_nand_health)" ||
+        return 1
+
     offset=$((block * 131072))
 
+    dd if="$DEV" of="$WORK/before.bin" \
+        bs=131072 skip="$block" count=1 \
+        2>/dev/null || return 1
+
+    [ "$(wc -c < "$WORK/before.bin")" -eq 131072 ] ||
+        return 1
+
+    if ! cmp -s "$WORK/before.bin" "$WORK/blank.bin"; then
+        bootlog_log "NAND snapshot skipped: $stage PEB occupied"
+        return 0
+    fi
+
+    # Final admission while still holding the shared A/B lock.
+    state="$(bootlog_state_locked)" || return 1
     check_target || return 1
 
     dd if="$DEV" of="$WORK/before.bin" \
         bs=131072 skip="$block" count=1 \
         2>/dev/null || return 1
 
+    [ "$(wc -c < "$WORK/before.bin")" -eq 131072 ] ||
+        return 1
+
     cmp -s "$WORK/before.bin" "$WORK/blank.bin" ||
         return 1
 
-    prepare_snapshot "$stage" || return 1
-
-    # Revalidate the target immediately before writing.
-    check_target || return 1
-
-    dd if="$DEV" of="$WORK/before.bin" \
-        bs=131072 skip="$block" count=1 \
-        2>/dev/null || return 1
-
-    cmp -s "$WORK/before.bin" "$WORK/blank.bin" ||
+    corrected_ready="$(bootlog_nand_health)" ||
         return 1
+
+    [ "$corrected_ready" -ge "$corrected_before" ] ||
+        return 1
+
+    # Do not retry an uncertain programming operation.
+    (
+        set -C
+        printf '%s\n' "$stage" > "$WORK/write-uncertain"
+    ) || return 1
 
     nandwrite -N -k -s "$offset" \
         "$DEV" "$WORK/block.bin" || return 1
 
-    sync
-
+    # No global sync. MTD programming is followed by readback.
     dd if="$DEV" of="$WORK/after.bin" \
         bs=131072 skip="$block" count=1 \
         2>/dev/null || return 1
 
+    [ "$(wc -c < "$WORK/after.bin")" -eq 131072 ] ||
+        return 1
+
     cmp -s "$WORK/block.bin" "$WORK/after.bin" ||
         return 1
 
-    logger -t be10000-bootlog "verified snapshot $stage"
+    corrected_after="$(bootlog_nand_health)" ||
+        return 1
+
+    [ "$corrected_after" -ge "$corrected_ready" ] ||
+        return 1
+
+    rm "$WORK/write-uncertain" || return 1
+
+    bootlog_log \
+        "verified snapshot $stage corrected=$corrected_after"
+
+    return 0
+}
+
+capture_stage() {
+    local block="$1"
+    local stage="$2"
+
+    prepare_snapshot "$stage" || {
+        bootlog_log "RAM snapshot failed: $stage"
+        return 1
+    }
+
+    if [ "$BUILD" = unknown ]; then
+        bootlog_log "NAND snapshot skipped: firmware identity unavailable"
+        return 0
+    fi
+
+    prepare_block "$stage" || {
+        bootlog_log "NAND snapshot skipped: $stage block preparation failed"
+        return 0
+    }
+
+    if ! be10000_ab_locked \
+        write_snapshot_locked "$block" "$stage"
+    then
+        bootlog_log "NAND snapshot refused or failed: $stage"
+    fi
 
     return 0
 }
 
 main() {
+    local result=0
+
     [ "$#" -eq 0 ] || return 1
 
-    check_target || return 1
+    be10000_check_board || return 1
 
-    # mkdir is a once-per-boot gate, not a persistent lock.
-    mkdir "$WORK" || return 1
+    bootlog_check_ram || return 1
+
+    # Once-per-boot gate, independent of the shared A/B lock.
+    mkdir -m 700 "$WORK" || return 1
+
+    BUILD="$(bootlog_identity)" || BUILD=unknown
 
     dd if=/dev/zero bs=131072 count=1 2>/dev/null |
         tr '\000' '\377' > "$WORK/blank.bin"
@@ -289,11 +490,464 @@ main() {
     [ "$(wc -c < "$WORK/blank.bin")" -eq 131072 ] ||
         return 1
 
-    write_snapshot 0 early || return 1
+    capture_stage 0 early || result=1
 
     sleep 60
 
-    write_snapshot 1 network
+    capture_stage 1 network || result=1
+
+    return "$result"
 }
 
-main "$@"
+bootlog_usage() {
+    cat <<'HELP'
+Xiaomi BE10000 boot diagnostics
+
+Usage:
+  be10000-bootlog
+  be10000-bootlog help
+  be10000-bootlog status
+  be10000-bootlog archive
+
+Commands:
+  no arguments   Capture EARLY and NETWORK snapshots.
+  help           Show this help.
+  status         Inspect RAM and NAND diagnostic storage.
+  archive        Archive the complete crash_syslog to RAM.
+
+Persistent snapshots are never automatically erased.
+Existing archive files are never overwritten.
+HELP
+}
+
+bootlog_check_ram() {
+    local fs
+
+    fs="$(stat -f -c %T /tmp)" || return 1
+
+    [ "$fs" = tmpfs ] || {
+        printf '%s\n' "Diagnostic archive requires tmpfs" >&2
+        return 1
+    }
+}
+
+bootlog_read_storage_locked() {
+    local dir="$1"
+    local corrected_before corrected_after
+
+    check_target || return 1
+    be10000_check_storage_state || return 1
+
+    [ ! -e /tmp/be10000-rollback-pending ] || return 1
+    [ ! -L /tmp/be10000-rollback-pending ] || return 1
+
+    corrected_before="$(bootlog_nand_health)" ||
+        return 1
+
+    nanddump --omitoob --bb=padbad \
+        --file="$dir/crash_syslog.bin" \
+        "$DEV" > "$dir/nanddump.log" 2>&1 ||
+        return 1
+
+    [ "$(wc -c < "$dir/crash_syslog.bin")" -eq 262144 ] ||
+        return 1
+
+    corrected_after="$(bootlog_nand_health)" ||
+        return 1
+
+    [ "$corrected_after" -ge "$corrected_before" ] ||
+        return 1
+
+    printf '%s\n' \
+        "MTD=$DEV" \
+        "SIZE=262144" \
+        "BAD_BLOCKS=0" \
+        "ECC_FAILURES=0" \
+        "CORRECTED_BEFORE=$corrected_before" \
+        "CORRECTED_AFTER=$corrected_after" \
+        "CORRECTED_DELTA=$((corrected_after - corrected_before))" \
+        > "$dir/storage.txt" || return 1
+}
+
+bootlog_validate_record() (
+    local file="$1"
+    local stage="$2"
+    local dir="$3"
+    local magic version build stored_stage size_line hash_line end
+    local build_id size hash actual header_size total padding boot_id
+
+    case "$stage" in
+        early|network) ;;
+        *) return 1 ;;
+    esac
+
+    [ "$(wc -c < "$file")" -eq 131072 ] ||
+        return 1
+
+    # Bound the header reader. Never evaluate stored text.
+    dd if="$file" of="$dir/header-prefix.bin" \
+        bs=1024 count=1 2>/dev/null || return 1
+
+    {
+        IFS= read -r magic &&
+        IFS= read -r version &&
+        IFS= read -r build &&
+        IFS= read -r stored_stage &&
+        IFS= read -r size_line &&
+        IFS= read -r hash_line &&
+        IFS= read -r end
+    } < "$dir/header-prefix.bin" || return 1
+
+    [ "$magic" = BE10000-BOOTLOG ] || return 1
+    [ "$version" = VERSION=1 ] || return 1
+    [ "$stored_stage" = "STAGE=$stage" ] || return 1
+    [ "$end" = END_HEADER ] || return 1
+
+    case "$build" in
+        BUILD=*) build_id="${build#BUILD=}" ;;
+        *) return 1 ;;
+    esac
+
+    case "$build_id" in
+        ''|*[!a-zA-Z0-9._+-]*) return 1 ;;
+    esac
+
+    [ "${#build_id}" -le 128 ] || return 1
+
+    case "$size_line" in
+        GZIP_SIZE=*) size="${size_line#GZIP_SIZE=}" ;;
+        *) return 1 ;;
+    esac
+
+    case "$size" in
+        ''|0*|*[!0-9]*) return 1 ;;
+    esac
+
+    [ "${#size}" -le 6 ] || return 1
+    [ "$size" -gt 0 ] || return 1
+
+    case "$hash_line" in
+        GZIP_SHA256=*) hash="${hash_line#GZIP_SHA256=}" ;;
+        *) return 1 ;;
+    esac
+
+    case "$hash" in
+        ''|*[!0-9a-f]*) return 1 ;;
+    esac
+
+    [ "${#hash}" -eq 64 ] || return 1
+
+    printf '%s\n' \
+        "$magic" \
+        "$version" \
+        "$build" \
+        "$stored_stage" \
+        "$size_line" \
+        "$hash_line" \
+        "$end" > "$dir/record-header" || return 1
+
+    header_size="$(wc -c < "$dir/record-header")" ||
+        return 1
+
+    [ "$header_size" -le 1024 ] || return 1
+
+    total=$((header_size + size))
+
+    [ "$total" -le 131072 ] || return 1
+
+    # Compare reconstructed header with exact stored bytes.
+    dd if="$file" of="$dir/actual-header" \
+        bs=1 count="$header_size" \
+        2>/dev/null || return 1
+
+    cmp -s "$dir/record-header" "$dir/actual-header" ||
+        return 1
+
+    dd if="$file" of="$dir/record.gz" \
+        bs=1 skip="$header_size" count="$size" \
+        2>/dev/null || return 1
+
+    [ "$(wc -c < "$dir/record.gz")" -eq "$size" ] ||
+        return 1
+
+    actual="$(sha256sum "$dir/record.gz")" ||
+        return 1
+
+    [ "${actual%% *}" = "$hash" ] || return 1
+
+    gzip -t "$dir/record.gz" || return 1
+
+    padding=$((131072 - total))
+
+    if [ "$padding" -gt 0 ]; then
+        dd if="$file" of="$dir/actual-padding" \
+            bs=1 skip="$total" count="$padding" \
+            2>/dev/null || return 1
+
+        dd if="$dir/blank.bin" of="$dir/expected-padding" \
+            bs=1 count="$padding" \
+            2>/dev/null || return 1
+
+        [ "$(wc -c < "$dir/actual-padding")" \
+            -eq "$padding" ] || return 1
+
+        cmp -s "$dir/actual-padding" \
+            "$dir/expected-padding" || return 1
+    fi
+
+    # Bound decompressed diagnostic data.
+    # Older snapshots may legitimately omit the boot ID.
+    (
+        ulimit -f 4096 || exit 1
+
+        gzip -dc "$dir/record.gz" \
+            > "$dir/record.txt"
+    ) || return 1
+
+    boot_id="$(awk '
+        $0 == "===== BOOT ID =====" {
+            if (getline > 0) print
+        }
+    ' "$dir/record.txt")" || return 1
+
+    if [ -n "$boot_id" ]; then
+
+        printf '%s\n' "$boot_id" |
+            grep -Eq '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' ||
+            return 1
+
+        [ "${#boot_id}" -eq 36 ] || return 1
+    else
+        boot_id=unknown
+    fi
+
+    printf '%s\n' "$boot_id"
+)
+
+bootlog_inspect_blocks() {
+    local dir="$1"
+    local block stage boot_id
+    local early_id=unknown network_id=unknown
+    local early_valid=0 network_valid=0
+
+    dd if=/dev/zero bs=131072 count=1 2>/dev/null |
+        tr '\000' '\377' > "$dir/blank.bin"
+
+    [ "$(wc -c < "$dir/blank.bin")" -eq 131072 ] ||
+        return 1
+
+    for block in 0 1; do
+        case "$block" in
+            0) stage=early ;;
+            1) stage=network ;;
+        esac
+
+        dd if="$dir/crash_syslog.bin" \
+            of="$dir/$stage.bin" \
+            bs=131072 skip="$block" count=1 \
+            2>/dev/null || return 1
+
+        [ "$(wc -c < "$dir/$stage.bin")" -eq 131072 ] ||
+            return 1
+
+        if cmp -s "$dir/$stage.bin" "$dir/blank.bin"; then
+            printf '%s\n' \
+                "PEB${block}_STATE=EMPTY" \
+                "PEB${block}_VALIDATION=EMPTY"
+
+            continue
+        fi
+
+        # Preserve the existing occupancy interface.
+        printf '%s\n' "PEB${block}_STATE=OCCUPIED"
+
+        if boot_id="$(bootlog_validate_record \
+            "$dir/$stage.bin" "$stage" "$dir")"
+        then
+            printf '%s\n' \
+                "PEB${block}_VALIDATION=VALID" \
+                "PEB${block}_BOOT_ID=$boot_id"
+
+            case "$block" in
+                0)
+                    early_id="$boot_id"
+                    early_valid=1
+                    ;;
+                1)
+                    network_id="$boot_id"
+                    network_valid=1
+                    ;;
+            esac
+
+        else
+            printf '%s\n' \
+                "PEB${block}_VALIDATION=INVALID"
+        fi
+    done
+
+    if [ "$early_valid:$network_valid" = 1:1 ] &&
+       [ "$early_id" != unknown ] &&
+       [ "$network_id" != unknown ]; then
+
+        if [ "$early_id" = "$network_id" ]; then
+            printf '%s\n' "SNAPSHOT_PAIR=SAME_BOOT"
+        else
+            printf '%s\n' "SNAPSHOT_PAIR=DIFFERENT_BOOTS"
+        fi
+    else
+        printf '%s\n' "SNAPSHOT_PAIR=UNKNOWN"
+    fi
+
+    rm -f \
+        "$dir/header-prefix.bin" \
+        "$dir/record-header" \
+        "$dir/actual-header" \
+        "$dir/record.gz" \
+        "$dir/record.txt" \
+        "$dir/actual-padding" \
+        "$dir/expected-padding" ||
+        return 1
+
+    return 0
+}
+
+bootlog_ram_status() {
+    local stage file
+
+    for stage in early network; do
+        file="$WORK/$stage.gz"
+
+        if [ -f "$file" ] && [ ! -L "$file" ]; then
+            if gzip -t "$file" 2>/dev/null; then
+                printf '%s\n' \
+                    "RAM_${stage}_STATE=AVAILABLE" \
+                    "RAM_${stage}_BYTES=$(wc -c < "$file")"
+            else
+                printf '%s\n' "RAM_${stage}_STATE=INCOMPLETE"
+            fi
+        elif [ -e "$WORK/$stage.gz.part" ] ||
+             [ -e "$WORK/$stage.txt.part" ]; then
+            printf '%s\n' "RAM_${stage}_STATE=INCOMPLETE"
+        else
+            printf '%s\n' "RAM_${stage}_STATE=ABSENT"
+        fi
+    done
+
+    if [ -e "$WORK/write-uncertain" ] ||
+       [ -L "$WORK/write-uncertain" ]; then
+        printf '%s\n' "NAND_WRITE_UNCERTAIN=YES"
+    else
+        printf '%s\n' "NAND_WRITE_UNCERTAIN=NO"
+    fi
+}
+
+bootlog_status() (
+    local dir
+
+    bootlog_ram_status
+
+    bootlog_check_ram || return 1
+
+    dir="$(mktemp -d /tmp/be10000-bootlog-status.XXXXXX)" ||
+        return 1
+
+    trap 'rm -rf "$dir"' EXIT
+
+    if ! be10000_ab_locked \
+        bootlog_read_storage_locked "$dir"
+    then
+        printf '%s\n' "NAND_STATUS=UNAVAILABLE"
+        return 1
+    fi
+
+    cat "$dir/storage.txt" || return 1
+
+    bootlog_inspect_blocks "$dir" || return 1
+
+    printf '%s\n' "NAND_STATUS=AVAILABLE"
+)
+
+bootlog_archive() (
+    local dir
+
+    [ "$(id -u)" = 0 ] || return 1
+
+    bootlog_check_ram || return 1
+
+    dir="$(mktemp -d /tmp/be10000-bootlog-archive.XXXXXX)" ||
+        return 1
+
+    printf '%s\n' "ARCHIVE_DIR=$dir"
+
+    # Preserve partial evidence if any operation fails.
+    # No automatic deletion of failed diagnostic archives.
+
+    be10000_ab_locked \
+        bootlog_read_storage_locked "$dir" ||
+        return 1
+
+    bootlog_inspect_blocks "$dir" \
+        > "$dir/block-status.txt" || return 1
+
+    cat "$dir/block-status.txt" || return 1
+
+    rm "$dir/blank.bin" || return 1
+
+    chmod 400 \
+        "$dir/crash_syslog.bin" \
+        "$dir/early.bin" \
+        "$dir/network.bin" ||
+        return 1
+
+    (
+        cd "$dir" || return 1
+
+        sha256sum \
+            crash_syslog.bin \
+            early.bin \
+            network.bin \
+            storage.txt \
+            nanddump.log \
+            block-status.txt \
+            > SHA256SUMS || return 1
+
+        sha256sum -c SHA256SUMS || return 1
+    ) || return 1
+
+    printf '%s\n' "ARCHIVE_COMPLETE=YES" \
+        > "$dir/COMPLETE.part" || return 1
+
+    mv "$dir/COMPLETE.part" "$dir/COMPLETE" ||
+        return 1
+
+    printf '%s\n' "ARCHIVE_COMPLETE=YES"
+
+    printf '%s\n' "NAND_MODIFIED=NO"
+)
+
+bootlog_dispatch() {
+    [ "$#" -le 1 ] || return 1
+
+    if [ "$#" -eq 0 ]; then
+        main
+        return $?
+    fi
+
+    case "$1" in
+        help|-h|--help)
+            bootlog_usage
+            ;;
+        status)
+            bootlog_status
+            ;;
+        archive)
+            bootlog_archive
+            ;;
+        *)
+            bootlog_usage >&2
+            return 1
+            ;;
+    esac
+}
+
+bootlog_dispatch "$@"
