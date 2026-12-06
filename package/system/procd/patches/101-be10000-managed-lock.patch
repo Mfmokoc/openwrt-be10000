@@ -1,0 +1,297 @@
+--- a/system.c
++++ b/system.c
+@@ -827,6 +827,13 @@
+ 		return UBUS_STATUS_UNKNOWN_ERROR;
+ 	}
+ 
++	if (getenv("BE10000_MANAGED_UPGRADE") &&
++	    managed_lock_acquire()) {
++		unsetenv("BE10000_MANAGED_UPGRADE");
++		sysupgrade_error(ctx, req, "Cannot acquire BE10000 A/B lock");
++		return UBUS_STATUS_UNKNOWN_ERROR;
++	}
++
+ 	service_stop_all();
+ 
+ 	sysupgrade_exec_upgraded(blobmsg_get_string(tb[SYSUPGRADE_PREFIX]),
+@@ -835,6 +842,8 @@
+ 				 tb[SYSUPGRADE_COMMAND] ? blobmsg_get_string(tb[SYSUPGRADE_COMMAND]) : NULL,
+ 				 tb[SYSUPGRADE_OPTIONS]);
+ 
++	managed_lock_release();
++
+ 	/* sysupgrade_exec_upgraded() will never return unless something has gone wrong */
+ 	return UBUS_STATUS_UNKNOWN_ERROR;
+ }
+--- a/sysupgrade.c
++++ b/sysupgrade.c
+@@ -30,6 +30,102 @@
+ 
+ #include <libubox/blobmsg.h>
+ 
++#include <sys/file.h>
++#include <sys/stat.h>
++#include <stdint.h>
++#include <limits.h>
++#include <string.h>
++
++static int managed_lock_fd = -1;
++
++int managed_lock_acquire(void)
++{
++    const char *path = "/var/lock/be10000-ab.lock";
++    struct stat st, current;
++    int fd, saved;
++
++    if (managed_lock_fd >= 0)
++        return -1;
++
++    fd = open(path, O_RDWR | O_CREAT |
++              O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK, 0600);
++    if (fd < 0)
++        return -1;
++
++    if (fstat(fd, &st) || !S_ISREG(st.st_mode) ||
++        st.st_uid != 0 || st.st_nlink != 1 ||
++        (st.st_mode & 0777) != 0600 ||
++        flock(fd, LOCK_EX | LOCK_NB) ||
++        lstat(path, &current) ||
++        st.st_dev != current.st_dev ||
++        st.st_ino != current.st_ino) {
++        close(fd);
++        return -1;
++    }
++
++    saved = fcntl(fd, F_DUPFD_CLOEXEC, 10);
++    close(fd);
++    if (saved < 0)
++        return -1;
++
++    managed_lock_fd = saved;
++    return 0;
++}
++
++void managed_lock_release(void)
++{
++    if (managed_lock_fd >= 0)
++        close(managed_lock_fd);
++    managed_lock_fd = -1;
++}
++
++static int managed_lock_prepare_exec(void)
++{
++    char value[32], identity[128];
++    struct stat st;
++    int flags;
++
++    if (unsetenv("BE10000_LOCK_FD") ||
++        unsetenv("BE10000_LOCK_ID"))
++        return -1;
++
++    if (managed_lock_fd < 10 ||
++        fstat(managed_lock_fd, &st))
++        return -1;
++
++    flags = fcntl(managed_lock_fd, F_GETFD);
++    if (flags < 0 || !(flags & FD_CLOEXEC))
++        return -1;
++
++    snprintf(value, sizeof(value), "%d", managed_lock_fd);
++    snprintf(identity, sizeof(identity), "%ju:%ju",
++             (uintmax_t)st.st_dev, (uintmax_t)st.st_ino);
++
++    if (setenv("BE10000_LOCK_FD", value, 1) ||
++        setenv("BE10000_LOCK_ID", identity, 1) ||
++        fcntl(managed_lock_fd, F_SETFD,
++              flags & ~FD_CLOEXEC) < 0) {
++        unsetenv("BE10000_LOCK_FD");
++        unsetenv("BE10000_LOCK_ID");
++        return -1;
++    }
++    return 0;
++}
++
++static int managed_lock_cancel_exec(void)
++{
++    int rc = unsetenv("BE10000_LOCK_FD");
++    if (unsetenv("BE10000_LOCK_ID"))
++        rc = -1;
++
++
++    if (managed_lock_fd >= 0 &&
++        fcntl(managed_lock_fd, F_SETFD, FD_CLOEXEC) < 0)
++        rc = -1;
++
++    return rc;
++}
++
+ static int managed_clear_options(void)
+ {
+ 	if (unsetenv("UPGRADE_BACKUP"))
+@@ -294,9 +390,17 @@
+ 		free(name);
+ 	}
+ 
++	if (root_fd >= 0 && managed_lock_prepare_exec()) {
++		fprintf(stderr, "BE10000: lock handoff refused\n");
++		goto handoff_failed;
++	}
++
+ 	execvp(argv[0], argv);
+ 
+ handoff_failed:
++	if (root_fd >= 0 && managed_lock_cancel_exec())
++		fprintf(stderr, "BE10000: lock handoff cleanup failed\n");
++
+ 	if (root_fd >= 0 && managed_clear_options())
+ 		fprintf(stderr, "BE10000: option cleanup failed\n");
+ 	/* Cleanup on failure */
+--- a/sysupgrade.h
++++ b/sysupgrade.h
+@@ -17,6 +17,8 @@
+ struct blob_attr;
+ 
+ int sysupgrade_prepare_managed_mode(void);
++int managed_lock_acquire(void);
++void managed_lock_release(void);
+ 
+ void sysupgrade_exec_upgraded(const char *prefix, char *path,
+ 			      const char *backup, char *command,
+--- a/upgraded/upgraded.c
++++ b/upgraded/upgraded.c
+@@ -32,6 +32,74 @@
+ #define O_PATH		010000000
+ #endif
+ 
++#include <sys/file.h>
++#include <sys/stat.h>
++#include <stdint.h>
++#include <limits.h>
++#include <string.h>
++
++static int managed_lock_fd = -1;
++
++static int managed_lock_receive(void)
++{
++    const char *value = getenv("BE10000_LOCK_FD");
++    struct stat st;
++    char identity[128];
++    const char *expected = getenv("BE10000_LOCK_ID");
++    char *end;
++    long fd;
++    int flags;
++
++    if (!value || !*value)
++        return -1;
++
++    errno = 0;
++    fd = strtol(value, &end, 10);
++    if (errno || *end || fd < 10 || fd > INT_MAX)
++        return -1;
++
++    flags = fcntl((int)fd, F_GETFD);
++    if (flags < 0 || (flags & FD_CLOEXEC))
++        return -1;
++
++    if (fstat((int)fd, &st) || !S_ISREG(st.st_mode) ||
++        st.st_uid != 0 || st.st_nlink != 1 ||
++        (st.st_mode & 0777) != 0600)
++        return -1;
++
++
++    if (!expected || !*expected)
++        return -1;
++
++    snprintf(identity, sizeof(identity), "%ju:%ju",
++             (uintmax_t)st.st_dev, (uintmax_t)st.st_ino);
++
++    if (strcmp(identity, expected))
++        return -1;
++
++    if (flock((int)fd, LOCK_EX | LOCK_NB))
++        return -1;
++
++    if (fcntl((int)fd, F_SETFD, FD_CLOEXEC) < 0)
++        return -1;
++
++    managed_lock_fd = (int)fd;
++
++    if (unsetenv("BE10000_LOCK_ID"))
++        return -1;
++    return unsetenv("BE10000_LOCK_FD");
++}
++
++static int managed_lock_stage2(void)
++{
++    if (managed_lock_fd < 10)
++        return -1;
++    if (dup2(managed_lock_fd, 9) != 9)
++        return -1;
++    close(managed_lock_fd);
++    return 0;
++}
++
+ static struct uloop_process upgrade_proc;
+ unsigned int debug = 2;
+ static int managed_upgrade;
+@@ -47,6 +115,31 @@
+ 	uloop_end();
+ }
+ 
++static int managed_isolate_watchdog(void)
++{
++    const char *value = watchdog_fd();
++    char *end;
++    long fd;
++    int flags;
++
++    if (!value || !*value)
++        return -1;
++
++    errno = 0;
++    fd = strtol(value, &end, 10);
++    if (errno || *end || fd < 3 || fd > INT_MAX ||
++        fd == managed_lock_fd)
++        return -1;
++
++    flags = fcntl((int)fd, F_GETFD);
++    if (flags < 0 ||
++        fcntl((int)fd, F_SETFD, flags | FD_CLOEXEC) < 0)
++        return -1;
++
++    flags = fcntl((int)fd, F_GETFD);
++    return flags >= 0 && (flags & FD_CLOEXEC) ? 0 : -1;
++}
++
+ static void sysupgrade(char *path, char *command)
+ {
+ 	char *args[] = { "/lib/upgrade/stage2", path, command, NULL };
+@@ -60,6 +153,16 @@
+ 
+ 	if (!upgrade_proc.pid) {
+ 		/* Child */
++		if (managed_upgrade) {
++			if (managed_isolate_watchdog()) {
++                fprintf(stderr, "BE10000: watchdog isolation failed\\n");
++                _exit(75);
++            }
++		}
++		if (managed_upgrade && managed_lock_stage2()) {
++			fprintf(stderr, "BE10000: stage2 lock handoff failed\n");
++			_exit(75);
++		}
+ 		execvp(args[0], args);
+ 		fprintf(stderr, "Failed to exec sysupgrade\n");
+ 		_exit(EXIT_FAILURE);
+@@ -137,6 +240,11 @@
+ 		uloop_init();
+ 		watchdog_init(0);
+ 	}
++	if (managed_upgrade && managed_lock_receive()) {
++		fprintf(stderr, "BE10000: inherited lock rejected\n");
++		managed_hold();
++	}
++
+ 	sysupgrade(argv[1], argv[2]);
+ 
+ 	if (!mode_mismatch && (!managed_upgrade || upgrade_success))

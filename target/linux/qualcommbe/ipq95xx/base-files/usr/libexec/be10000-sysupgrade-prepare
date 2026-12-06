@@ -1,0 +1,46 @@
+#!/bin/sh
+
+. /lib/functions.sh
+. /lib/functions/system.sh
+. /lib/functions/be10000-ab.sh
+. /lib/functions/be10000-install.sh
+. /lib/functions/be10000-sysupgrade.sh
+
+[ "$(id -u)" = 0 ] || exit 1
+be10000_install_check_inherited_lock >&2 || exit 1
+
+case "$1" in
+    prepare)
+        [ "$#" -eq 6 ] || exit 1
+        shift
+
+        # Reject unqualified current-slot mode before context creation.
+        case "$3" in
+            0) ;;
+            1)
+                be10000_sysupgrade_current_qualified_locked || exit 1
+                ;;
+            *) exit 1 ;;
+        esac
+
+        if [ "$5" = ROM ]; then
+        awk '$2=="/rom" && $3=="squashfs" &&
+            $4 ~ /(^|,)ro(,|$)/ {n++}
+            END {exit n!=1}' /proc/mounts || exit 1
+        ref=/rom/usr/sbin/be10000-env-verify
+        [ -f "$ref" ] && [ ! -L "$ref" ] || exit 1
+        digest="$(sha256sum "$ref")" || exit 1
+        digest="${digest%% *}"
+        set -- "$1" "$2" "$3" "$4" "$digest"
+    fi
+    be10000_sysupgrade_prepare_context_locked "$@"
+        ;;
+    cancel)
+        [ "$#" -eq 4 ] || exit 1
+        shift
+        be10000_sysupgrade_cancel_preparation_locked "$@"
+        ;;
+    *)
+        exit 1
+        ;;
+esac

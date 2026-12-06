@@ -1,0 +1,170 @@
+--- a/upgraded/upgraded.c
++++ b/upgraded/upgraded.c
+@@ -173,6 +173,105 @@
+     return 0;
+ }
+ 
++
++/* Private, bounded completion channel. No reboot authority in exit status alone. */
++static struct managed_context result_context;
++static int result_current;
++static int result_pipe[2] = { -1, -1 };
++static int result_valid;
++
++static int managed_result_context(void)
++{
++    const char *mode = getenv("UPGRADE_OPT_USE_CURR_PART");
++    const char *work = getenv("BE10000_CONTEXT_WORK");
++    const char *hash = getenv("BE10000_CONTEXT_SHA256");
++    const char *token = getenv("BE10000_CONTEXT_TOKEN");
++    char buf[256];
++    int n;
++    if (!work || !hash || !token ||
++        (mode && strcmp(mode, "0") && strcmp(mode, "1")))
++        return -1;
++    n = snprintf(buf, sizeof(buf), "WORK=%s\nMANIFEST_SHA256=%s\nTOKEN=%s\n",
++                 work, hash, token);
++    if (n < 0 || (size_t)n >= sizeof(buf) ||
++        managed_parse_context(buf, &result_context))
++        return -1;
++    result_current = mode && !strcmp(mode, "1");
++    return 0;
++}
++
++static int managed_result_open(void)
++{
++    int p[2];
++    if (pipe2(p, O_CLOEXEC | O_NONBLOCK))
++        return -1;
++    result_pipe[0] = fcntl(p[0], F_DUPFD_CLOEXEC, 10);
++    result_pipe[1] = fcntl(p[1], F_DUPFD_CLOEXEC, 10);
++    close(p[0]);
++    close(p[1]);
++    if (result_pipe[0] < 0 || result_pipe[1] < 0) {
++        if (result_pipe[0] >= 0) close(result_pipe[0]);
++        if (result_pipe[1] >= 0) close(result_pipe[1]);
++        result_pipe[0] = result_pipe[1] = -1;
++        return -1;
++    }
++    return 0;
++}
++
++static int managed_result_child(void)
++{
++    close(result_pipe[0]);
++    if (dup2(result_pipe[1], 8) != 8)
++        return -1;
++    close(result_pipe[1]);
++    return 0;
++}
++
++static int managed_result_match(const char *buf, size_t len)
++{
++    static const struct { const char *state, *action; int mode; } rules[] = {
++        { "prewrite-verified", "BOOT_ORIGINAL", -1 },
++        { "nand-failed-env-verified", "BOOT_ORIGINAL", 0 },
++        { "fallback-verified", "BOOT_FALLBACK", 1 },
++        { "nand-failed-fallback-verified", "BOOT_FALLBACK", 1 },
++        { "activation-verified", "BOOT_TRIAL", -1 },
++    };
++    char expected[256];
++    for (size_t i = 0; i < sizeof(rules)/sizeof(rules[0]); i++) {
++        if (rules[i].mode >= 0 && rules[i].mode != result_current)
++            continue;
++        int n = snprintf(expected, sizeof(expected),
++            "VERSION=1\nTOKEN=%s\nMANIFEST_SHA256=%s\nMODE=%s\nSTATE=%s\nACTION=%s\n",
++            result_context.token, result_context.manifest,
++            result_current ? "current" : "alternate", rules[i].state, rules[i].action);
++        if (n > 0 && (size_t)n < sizeof(expected) &&
++            len == (size_t)n && !memcmp(buf, expected, len))
++            return 1;
++    }
++    return 0;
++}
++
++static int managed_result_read(int status)
++{
++    char buf[256];
++    size_t used = 0;
++    int valid = 0;
++    if (result_pipe[0] < 0)
++        return 0;
++    if (WIFEXITED(status) && WEXITSTATUS(status) == 0) {
++        while (used < sizeof(buf)) {
++            ssize_t n = read(result_pipe[0], buf + used, sizeof(buf) - used);
++            if (n > 0) { used += (size_t)n; continue; }
++            if (n == 0) valid = managed_result_match(buf, used);
++            /* EAGAIN: another writer still holds the channel. Reject. */
++            break;
++        }
++    }
++    close(result_pipe[0]);
++    result_pipe[0] = -1;
++    return valid;
++}
++
+ static struct uloop_process upgrade_proc;
+ unsigned int debug = 2;
+ static int managed_upgrade;
+@@ -184,6 +283,8 @@
+ 	if (ret)
+ 		fprintf(stderr, "sysupgrade aborted with return code: %d\n", ret);
+ 	upgrade_success = (ret == 0);
++	if (managed_upgrade)
++	        result_valid = managed_result_read(ret);
+ 	mode_mismatch = WIFEXITED(ret) && WEXITSTATUS(ret) == 75;
+ 	uloop_end();
+ }
+@@ -217,9 +318,16 @@
+ {
+ 	char *args[] = { "/lib/upgrade/stage2", path, command, NULL };
+ 
++	if (managed_upgrade && managed_result_open())
++	        return;
+ 	upgrade_proc.cb = upgrade_proc_cb;
+ 	upgrade_proc.pid = fork();
+ 	if (upgrade_proc.pid < 0) {
++		if (managed_upgrade) {
++		        close(result_pipe[0]);
++		        close(result_pipe[1]);
++		        result_pipe[0] = result_pipe[1] = -1;
++		}
+ 		fprintf(stderr, "Failed to fork sysupgrade\n");
+ 		return;
+ 	}
+@@ -236,12 +344,19 @@
+ 			fprintf(stderr, "BE10000: stage2 lock handoff failed\n");
+ 			_exit(75);
+ 		}
++		if (managed_upgrade && managed_result_child())
++		        _exit(75);
+ 		execvp(args[0], args);
+ 		fprintf(stderr, "Failed to exec sysupgrade\n");
+ 		_exit(EXIT_FAILURE);
+ 	}
+ 
+-	uloop_process_add(&upgrade_proc);
++	if (managed_upgrade) {
++	        close(result_pipe[1]);
++	        result_pipe[1] = -1;
++	}
++	if (uloop_process_add(&upgrade_proc) && managed_upgrade)
++	        return;
+ 	uloop_run();
+ }
+ 
+@@ -318,12 +433,12 @@
+ 		managed_hold();
+ 	}
+ 
+-	if (managed_upgrade && managed_receive_context())
++	if (managed_upgrade && (managed_receive_context() || managed_result_context()))
+ 	    managed_hold();
+ 
+ 	sysupgrade(argv[1], argv[2]);
+ 
+-	if (!mode_mismatch && (!managed_upgrade || upgrade_success))
++	if (!mode_mismatch && (!managed_upgrade || (upgrade_success && result_valid)))
+ 		reboot(RB_AUTOBOOT);
+ 
+ 	if (managed_upgrade || mode_mismatch)

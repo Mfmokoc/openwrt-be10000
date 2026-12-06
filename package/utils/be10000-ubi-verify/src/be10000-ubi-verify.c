@@ -687,10 +687,8 @@ static int check_child_count(const void *fdt,
            count == expected;
 }
 
-static int check_fit(struct image *im)
+static int check_fit_data(uint8_t *fit, size_t capacity)
 {
-    size_t capacity = 0;
-    uint8_t *fit = read_volume(im, 0, &capacity);
     uint8_t *dtb = NULL;
     const uint8_t *kernel_data;
     const uint8_t *fdt_data;
@@ -698,9 +696,6 @@ static int check_fit(struct image *im)
     int cfgs, cfg, images, kernel, fdt;
     int kernel_len, fdt_len;
     int rc = -1;
-
-    if (!fit)
-        return payload_error("cannot read kernel volume");
 
     if (capacity < 40 ||
         fdt_check_full(fit, capacity)) {
@@ -823,21 +818,26 @@ static int check_fit(struct image *im)
 
 out:
     free(dtb);
+    return rc;
+}
+
+static int check_fit(struct image *im)
+{
+    size_t capacity = 0;
+    uint8_t *fit = read_volume(im, 0, &capacity);
+    if (!fit)
+        return payload_error("cannot read kernel volume");
+    int rc = check_fit_data(fit, capacity);
     free(fit);
     return rc;
 }
 
-static int check_squashfs(struct image *im)
+static int check_squashfs_data(uint8_t *root, size_t capacity)
 {
-    size_t capacity = 0;
-    uint8_t *root = read_volume(im, 1, &capacity);
     uint64_t bytes;
     uint64_t table;
     uint32_t block;
     int rc = -1;
-
-    if (!root)
-        return payload_error("cannot read rootfs volume");
 
     if (capacity < 96 ||
         le32(root) != UINT32_C(0x73717368) ||
@@ -894,6 +894,16 @@ static int check_squashfs(struct image *im)
     rc = 0;
 
 out:
+    return rc;
+}
+
+static int check_squashfs(struct image *im)
+{
+    size_t capacity = 0;
+    uint8_t *root = read_volume(im, 1, &capacity);
+    if (!root)
+        return payload_error("cannot read rootfs volume");
+    int rc = check_squashfs_data(root, capacity);
     free(root);
     return rc;
 }
@@ -907,12 +917,21 @@ static int check_payload(struct image *im)
     return 0;
 }
 
+#include "sysupgrade-parser.h"
+#include "fallback-verify.h"
+
 int main(int argc, char **argv)
 {
     struct image im = {0};
     struct image raw = {0};
     int rc = EXIT_FAILURE;
     int readback;
+
+    if (argc == 3 && !strcmp(argv[1], "check-fallback"))
+        return check_fallback(argv[2]);
+
+    if (argc == 3 && !strcmp(argv[1], "check-sysupgrade"))
+        return check_sysupgrade(argv[2]);
 
     if (argc == 4 && !strcmp(argv[1], "compare")) {
         im.path = argv[2];
@@ -943,8 +962,9 @@ int main(int argc, char **argv)
          strcmp(argv[1], "check"))) {
         fprintf(stderr,
                 "Usage: %s inspect|inspect-readback|check FILE\n"
-                "       %s compare FACTORY READBACK\n",
-                argv[0], argv[0]);
+                "       %s compare FACTORY READBACK\n"
+                "       %s check-sysupgrade FILE\n",
+                argv[0], argv[0], argv[0]);
 
         goto out;
     }

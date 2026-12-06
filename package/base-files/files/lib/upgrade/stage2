@@ -17,7 +17,9 @@ include /lib/upgrade
 
 
 supivot() { # <new_root> <old_root>
-	/bin/mount | grep "on $1 type" 2>&- 1>&- || /bin/mount -o bind $1 $1
+	/bin/mount | grep "on $1 type" 2>&- 1>&- || /bin/mount -o bind $1 $1 || {
+	    [ "${BE10000_MANAGED_UPGRADE:-0}" != 1 ] || return 75
+	}
 	mkdir -p $1$2 $1/proc $1/sys $1/dev $1/tmp $1/overlay && \
 	/bin/mount -o noatime,move /proc $1/proc && \
 	pivot_root $1 $1$2 || {
@@ -25,14 +27,32 @@ supivot() { # <new_root> <old_root>
 		return 1
 	}
 
-	/bin/mount -o noatime,move $2/sys /sys
-	/bin/mount -o noatime,move $2/dev /dev
-	/bin/mount -o noatime,move $2/tmp /tmp
+	/bin/mount -o noatime,move $2/sys /sys || {
+	    if [ "${BE10000_MANAGED_UPGRADE:-0}" = 1 ]; then
+	        v "BE10000: failed to move /sys"
+	        return 75
+	    fi
+	}
+	/bin/mount -o noatime,move $2/dev /dev || {
+	    if [ "${BE10000_MANAGED_UPGRADE:-0}" = 1 ]; then
+	        v "BE10000: failed to move /dev"
+	        return 75
+	    fi
+	}
+	/bin/mount -o noatime,move $2/tmp /tmp || {
+	    if [ "${BE10000_MANAGED_UPGRADE:-0}" = 1 ]; then
+	        v "BE10000: failed to move /tmp"
+	        return 75
+	    fi
+	}
 	/bin/mount -o noatime,move $2/overlay /overlay 2>&-
 	return 0
 }
 
 switch_to_ramfs() {
+        if [ "${BE10000_MANAGED_UPGRADE:-0}" = 1 ]; then
+                RAMFS_COPY_BIN="$RAMFS_COPY_BIN id df tar sync head cat awk grep rm mkdir rmdir chmod cp mv"
+        fi
 	RAMFS_COPY_LOSETUP="$(command -v /usr/sbin/losetup)"
 	RAMFS_COPY_LVM="$(command -v lvm)"
 
@@ -62,28 +82,122 @@ switch_to_ramfs() {
 
 	[ -L "/lib64" ] && ln -s /lib $RAM_ROOT/lib64
 
+        if [ "${BE10000_MANAGED_UPGRADE:-0}" = 1 ]; then
+                local required src real dst
+                for required in /bin/busybox $RAMFS_COPY_BIN; do
+                        src="$(command -v "$required")" || exit 75
+                        real="$(readlink -f "$src")" || exit 75
+                        case "$real" in /*) ;; *) exit 75 ;; esac
+                        dst="$RAM_ROOT$real"
+                        [ -f "$dst" ] && [ ! -L "$dst" ] || exit 75
+                        [ -x "$dst" ] || exit 75
+                        cmp "$real" "$dst" || exit 75
+                        if [ -L "$src" ]; then
+                                [ -L "$RAM_ROOT$src" ] || exit 75
+                                [ "$(readlink "$RAM_ROOT$src")" = "$real" ] || exit 75
+                        fi
+                        local dep deps
+                        deps="$(libs "$real")" || exit 75
+                        for dep in $deps; do
+                                case "$dep" in /*) ;; *) exit 75 ;; esac
+                                dep="$(readlink -f "$dep")" || exit 75
+                                [ -f "$RAM_ROOT$dep" ] || exit 75
+                                cmp "$dep" "$RAM_ROOT$dep" || exit 75
+                        done
+                done
+                v "BE10000: mandatory RAMFS binaries verified"
+                for required in /etc/fw_env.config \
+                        /lib/functions.sh /lib/functions/system.sh \
+                        /lib/functions/be10000-ab.sh \
+                        /lib/functions/be10000-install.sh \
+                        /lib/functions/be10000-sysupgrade.sh \
+                        /lib/upgrade/common.sh \
+                        /lib/upgrade/platform.sh \
+                        /lib/upgrade/do_stage2; do
+                        [ -f "$required" ] || exit 75
+                        [ -f "$RAM_ROOT$required" ] || exit 75
+                        [ ! -L "$RAM_ROOT$required" ] || exit 75
+                        cmp "$required" "$RAM_ROOT$required" || exit 75
+                done
+                # Preserve the lock namespace carried by the moved /tmp mount.
+                [ "$(readlink -f /var/lock/be10000-ab.lock)" = /tmp/lock/be10000-ab.lock ] || exit 75
+                [ "$(stat -L -c '%d:%i' /proc/self/fd/9)" = "$(stat -c '%d:%i' /tmp/lock/be10000-ab.lock)" ] || exit 75
+                [ -r /etc/openwrt_release ] || exit 75
+                [ ! -e "$RAM_ROOT/etc/openwrt_release" ] && [ ! -L "$RAM_ROOT/etc/openwrt_release" ] || exit 75
+                cp -L /etc/openwrt_release "$RAM_ROOT/etc/openwrt_release" || exit 75
+                cmp /etc/openwrt_release "$RAM_ROOT/etc/openwrt_release" || exit 75
+                v "BE10000: mandatory RAMFS files verified"
+        fi
+
 	supivot $RAM_ROOT /mnt || {
 		v "Failed to switch over to ramfs. Please reboot."
+		[ "${BE10000_MANAGED_UPGRADE:-0}" != 1 ] || exit 75
 		exit 1
 	}
 
-	/bin/mount -o remount,ro /mnt
-	/bin/umount -l /mnt
+        if [ "${BE10000_MANAGED_UPGRADE:-0}" = 1 ]; then
+                [ -d /tmp/lock ] && [ ! -L /tmp/lock ] || exit 75
+                [ -d /var/lock ] && [ ! -L /var/lock ] || exit 75
+                [ -f /tmp/lock/be10000-ab.lock ] && [ ! -L /tmp/lock/be10000-ab.lock ] || exit 75
+                [ "$(stat -L -c '%d:%i' /proc/self/fd/9)" = "$(stat -c '%d:%i' /tmp/lock/be10000-ab.lock)" ] || exit 75
+                /bin/mount -o bind /tmp/lock /var/lock || exit 75
+                [ "$(stat -c '%d:%i' /tmp/lock)" = "$(stat -c '%d:%i' /var/lock)" ] || exit 75
+                if [ -e /tmp/lock/fw_printenv.lock ]; then
+                        [ ! -L /tmp/lock/fw_printenv.lock ] || exit 75
+                        [ "$(stat -c '%d:%i' /tmp/lock/fw_printenv.lock)" = "$(stat -c '%d:%i' /var/lock/fw_printenv.lock)" ] || exit 75
+                fi
+                [ "$(stat -L -c '%d:%i' /proc/self/fd/9)" = "$(stat -c '%d:%i' /var/lock/be10000-ab.lock)" ] || exit 75
+                flock -n -x 9 || exit 75
+        fi
 
-	grep -e "^/dev/dm-.*" -e "^/dev/loop.*" /proc/mounts | while read bdev mp _r; do
-		umount $mp
-	done
+        /bin/mount -o remount,ro /mnt || {
+                if [ "${BE10000_MANAGED_UPGRADE:-0}" = 1 ]; then
+                        v "BE10000: old root remount failed"
+                        exit 75
+                fi
+        }
+        local oldroot_umount="-l"
+        if [ "${BE10000_MANAGED_UPGRADE:-0}" = 1 ] &&
+           [ "${UPGRADE_OPT_USE_CURR_PART:-0}" = 1 ]; then
+                oldroot_umount=""
+        fi
 
-	[ "$RAMFS_COPY_LOSETUP" ] && losetup -D
-	[ "$RAMFS_COPY_LVM" ] && {
-		mkdir -p /tmp/lvm/cache
-		$RAMFS_COPY_LVM vgchange -aln --ignorelockingfailure
-	}
+        /bin/umount $oldroot_umount /mnt || {
+                if [ "${BE10000_MANAGED_UPGRADE:-0}" = 1 ]; then
+                        v "BE10000: old root detach failed"
+                        exit 75
+                fi
+        }
 
-	grep /overlay /proc/mounts > /dev/null && {
-		/bin/mount -o noatime,remount,ro /overlay
-		/bin/umount -l /overlay
-	}
+        if [ "${BE10000_MANAGED_UPGRADE:-0}" != 1 ]; then
+        grep -e "^/dev/dm-.*" -e "^/dev/loop.*" /proc/mounts | while read bdev mp _r; do
+                umount $mp
+        done
+
+        [ "$RAMFS_COPY_LOSETUP" ] && losetup -D
+        [ "$RAMFS_COPY_LVM" ] && {
+                mkdir -p /tmp/lvm/cache
+                $RAMFS_COPY_LVM vgchange -aln --ignorelockingfailure
+        }
+        fi
+
+        if [ "${BE10000_MANAGED_UPGRADE:-0}" = 1 ]; then
+                local overlay_count
+                overlay_count="$(awk '$2=="/overlay"{n++} END{print n+0}' /proc/mounts)" || exit 75
+                case "$overlay_count" in
+                        0) ;;
+                        1)
+                                /bin/mount -o noatime,remount,ro /overlay || exit 75
+                                /bin/umount /overlay || exit 75
+                                ;;
+                        *) exit 75 ;;
+                esac
+        else
+                grep /overlay /proc/mounts > /dev/null && {
+                        /bin/mount -o noatime,remount,ro /overlay
+                        /bin/umount -l /overlay
+                }
+        fi
 }
 
 kill_remaining() { # [ <signal> [ <loop> ] ]
@@ -163,10 +277,25 @@ sleep 6
 echo 3 > /proc/sys/vm/drop_caches
 
 if [ -n "$IMAGE" ] && type 'platform_pre_upgrade' >/dev/null 2>/dev/null; then
-	platform_pre_upgrade "$IMAGE"
+	if [ "${BE10000_MANAGED_UPGRADE:-0}" = 1 ]; then
+	    if ! platform_pre_upgrade "$IMAGE"; then
+	        v "BE10000: pre-upgrade hook failed"
+	        exit 75
+	    fi
+	else
+	    platform_pre_upgrade "$IMAGE"
+	fi
 fi
 
-if [ -n "$(rootfs_type)" ]; then
+if [ "${BE10000_MANAGED_UPGRADE:-0}" = 1 ]; then
+        if [ -z "$(rootfs_type)" ]; then
+                v "BE10000: initial rootfs state not supported"
+                exit 75
+        fi
+
+        v "BE10000: switching to ramdisk..."
+        switch_to_ramfs || exit 75
+elif [ -n "$(rootfs_type)" ]; then
 	v "Switching to ramdisk..."
 	switch_to_ramfs
 fi

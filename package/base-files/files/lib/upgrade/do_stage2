@@ -4,9 +4,47 @@
 
 include /lib/upgrade
 
+
+# Managed completion: platform owns the complete transaction.
+# PID1 owns the final reboot decision.
+managed_platform=0
+if type platform_managed_upgrade >/dev/null 2>&1; then
+        identity_rc=0
+        platform_managed_upgrade || identity_rc=$?
+        case "$identity_rc" in
+                0) managed_platform=1 ;;
+                1) managed_platform=0 ;;
+                *)
+                        v "Managed upgrade platform identity failure"
+                        exit 75
+                        ;;
+        esac
+fi
+
+if [ "${BE10000_MANAGED_UPGRADE:-0}" != "$managed_platform" ]; then
+        v "Managed upgrade mode mismatch"
+        exit 75
+fi
+
+if [ "$managed_platform" = 1 ]; then
+        v "Performing managed system upgrade..."
+        upgrade_rc=0
+        platform_do_upgrade "$IMAGE" || upgrade_rc=$?
+        [ "$upgrade_rc" != 75 ] || exit 75
+        if [ "$upgrade_rc" = 0 ]; then
+                v "Managed upgrade completed"
+                exit 0
+        fi
+
+        v "Managed upgrade stopped"
+        exit 1
+fi
+
 v "Performing system upgrade..."
 if type 'platform_do_upgrade' >/dev/null 2>/dev/null; then
-	platform_do_upgrade "$IMAGE"
+	upgrade_rc=0
+	platform_do_upgrade "$IMAGE" || upgrade_rc=$?
+	[ "$upgrade_rc" != 75 ] || exit 75
 else
 	default_do_upgrade "$IMAGE"
 fi

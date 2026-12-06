@@ -1298,6 +1298,9 @@ be10000_install_preflight() (
             exec 9>>"$lock" || return 1
             flock -n -x 9 || return 1
 
+            [ ! -e /tmp/be10000-sysupgrade-pending ] || return 1
+            [ ! -L /tmp/be10000-sysupgrade-pending ] || return 1
+
             be10000_install_preflight_locked
             ;;
 
@@ -3206,6 +3209,9 @@ be10000_install_activate() (
 
             flock -n -x 9 || return 1
 
+            [ ! -e /tmp/be10000-sysupgrade-pending ] || return 1
+            [ ! -L /tmp/be10000-sysupgrade-pending ] || return 1
+
             be10000_install_activation_transaction_locked \
                 "$@"
             ;;
@@ -3557,6 +3563,7 @@ be10000_install_check_inherited_lock() (
     # open file description. Fail if another owner holds it.
 
     flock -n -x 9 || return 1
+
 
     echo "INHERITED_AB_LOCK=PASS"
 )
@@ -4552,6 +4559,9 @@ be10000_install_check() (
                 return 1
             }
 
+            [ ! -e /tmp/be10000-sysupgrade-pending ] || return 1
+            [ ! -L /tmp/be10000-sysupgrade-pending ] || return 1
+
             be10000_install_check_locked "$@"
             ;;
 
@@ -4603,6 +4613,9 @@ be10000_install_combined() (
                     "another A/B operation is running"
                 return 1
             }
+
+            [ ! -e /tmp/be10000-sysupgrade-pending ] || return 1
+            [ ! -L /tmp/be10000-sysupgrade-pending ] || return 1
 
             be10000_install_combined_locked "$@"
             ;;
@@ -4702,6 +4715,9 @@ be10000_install_transaction() (
             exec 9>>"$lock" || return 1
 
             flock -n -x 9 || return 1
+
+            [ ! -e /tmp/be10000-sysupgrade-pending ] || return 1
+            [ ! -L /tmp/be10000-sysupgrade-pending ] || return 1
 
             be10000_install_transaction_locked "$@"
             ;;

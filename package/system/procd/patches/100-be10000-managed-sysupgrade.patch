@@ -1,0 +1,457 @@
+--- a/sysupgrade.c
++++ b/sysupgrade.c
+@@ -19,12 +19,141 @@
+ #include "sysupgrade.h"
+ 
+ #include <ctype.h>
++#include <fcntl.h>
++#include <errno.h>
++#include <limits.h>
++#include <stdint.h>
++#include <string.h>
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include <unistd.h>
+ 
+ #include <libubox/blobmsg.h>
+ 
++static int managed_clear_options(void)
++{
++	if (unsetenv("UPGRADE_BACKUP"))
++		return -1;
++	for (char **e = environ; *e;) {
++		if (strncmp(*e, "UPGRADE_OPT_", 12)) {
++			e++;
++			continue;
++		}
++		char *eq = strchr(*e, '=');
++		if (!eq)
++			return -1;
++		char *name = strndup(*e, eq - *e);
++		if (!name)
++			return -1;
++		int rc = unsetenv(name);
++		free(name);
++		if (rc)
++			return -1;
++		e = environ;
++	}
++	return 0;
++}
++
++static int managed_dt_identity(void)
++{
++        char data[4096];
++        FILE *f = fopen("/proc/device-tree/compatible", "rb");
++        if (!f)
++                return errno == ENOENT ? -2 : -1;
++        size_t len = fread(data, 1, sizeof(data), f);
++        int invalid = ferror(f);
++        fclose(f);
++        if (invalid || !len || len >= sizeof(data) || data[len - 1])
++                return -1;
++        int found = 0;
++        for (size_t i = 0; i < len;) {
++                size_t n = strlen(data + i);
++                if (!n)
++                        return -1;
++                for (size_t j = 0; j < n; j++) {
++                        unsigned char c = data[i + j];
++                        if (c <= 32 || c >= 127)
++                                return -1;
++                }
++                if (!strcmp(data + i, "xiaomi,be10000"))
++                        found = 1;
++                i += n + 1;
++        }
++        return found;
++}
++
++int sysupgrade_prepare_managed_mode(void)
++{
++	/* Determine managed mode before changing root. */
++	char board[128] = {0};
++	FILE *board_file;
++
++	if (unsetenv("BE10000_MANAGED_UPGRADE"))
++		return -1;
++
++	board_file = fopen("/tmp/sysinfo/board_name", "r");
++	if (!board_file) {
++		fprintf(stderr, "Cannot identify upgrade platform\n");
++		return -1;
++	}
++	size_t len = fread(board, 1, sizeof(board), board_file);
++	int invalid = ferror(board_file);
++	fclose(board_file);
++
++	if (invalid || len < 2 || len >= sizeof(board) ||
++	    board[len - 1] != '\n')
++		return -1;
++
++	for (size_t i = 0; i < len - 1; i++) {
++		unsigned char c = board[i];
++		if (c <= 32 || c >= 127)
++			return -1;
++	}
++
++	board[len - 1] = '\0';
++
++	int dt = managed_dt_identity();
++        int is_be10000 = !strcmp(board, "xiaomi,be10000");
++
++        if (dt == -1 || (is_be10000 && dt != 1) ||
++            (!is_be10000 && dt == 1)) {
++                fprintf(stderr, "Upgrade platform identity mismatch\n");
++                return -1;
++        }
++
++        if (is_be10000 &&
++	    setenv("BE10000_MANAGED_UPGRADE", "1", 1))
++		return -1;
++
++	return 0;
++}
++
++static int managed_prepare_watchdog(const char *value)
++{
++	char *end;
++	long fd;
++	int flags;
++
++	if (!value || !*value)
++		return -1;
++	errno = 0;
++	fd = strtol(value, &end, 10);
++	if (errno || *end || fd < 0 || fd > INT_MAX)
++		return -1;
++	flags = fcntl((int)fd, F_GETFD);
++	if (flags < 0)
++		return -1;
++	if (fcntl((int)fd, F_SETFD, flags & ~FD_CLOEXEC) < 0)
++		return -1;
++	int actual = fcntl((int)fd, F_GETFD);
++	if (actual < 0 || (actual & FD_CLOEXEC) ||
++	    setenv("WDTFD", value, 1)) {
++		fcntl((int)fd, F_SETFD, flags);
++		return -1;
++	}
++	return 0;
++}
++
+ void sysupgrade_exec_upgraded(const char *prefix, char *path,
+ 			      const char *backup, char *command,
+ 			      struct blob_attr *options)
+@@ -35,35 +164,81 @@
+ 	int rem;
+ 	int ret;
+ 
++	int root_fd = -1, cwd_fd = -1;
++
++	if (getenv("BE10000_MANAGED_UPGRADE")) {
++		if (managed_clear_options()) {
++			unsetenv("BE10000_MANAGED_UPGRADE");
++			return;
++		}
++		root_fd = open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
++		cwd_fd = open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
++		if (root_fd < 0 || cwd_fd < 0) {
++			if (root_fd >= 0)
++				close(root_fd);
++			if (cwd_fd >= 0)
++				close(cwd_fd);
++			unsetenv("BE10000_MANAGED_UPGRADE");
++			fprintf(stderr, "Cannot preserve original root and cwd\n");
++			return;
++		}
++	}
++
++	if (root_fd >= 0 && managed_prepare_watchdog(wdt_fd)) {
++		close(root_fd);
++		close(cwd_fd);
++		unsetenv("WDTFD");
++		unsetenv("BE10000_MANAGED_UPGRADE");
++		watchdog_set_cloexec(true);
++		fprintf(stderr, "BE10000: watchdog handoff refused\n");
++		return;
++	}
++
+ 	ret = chroot(prefix);
+ 	if (ret < 0) {
+ 		fprintf(stderr, "Failed to chroot for upgraded exec.\n");
++		if (root_fd >= 0) {
++			unsetenv("WDTFD");
++			watchdog_set_cloexec(true);
++		}
++		if (root_fd >= 0)
++			close(root_fd);
++		if (cwd_fd >= 0)
++			close(cwd_fd);
++		unsetenv("BE10000_MANAGED_UPGRADE");
+ 		return;
+ 	}
+ 
+ 	argv[1] = path;
+ 	argv[2] = command;
+ 
+-	if (wdt_fd) {
++	if (wdt_fd && root_fd < 0) {
+ 		watchdog_set_cloexec(false);
+ 		setenv("WDTFD", wdt_fd, 1);
+ 	}
+ 
+-	if (backup)
+-		setenv("UPGRADE_BACKUP", backup, 1);
++	if (backup) {
++		if (setenv("UPGRADE_BACKUP", backup, 1) && root_fd >= 0)
++			goto handoff_failed;
++	} else if (root_fd >= 0 && unsetenv("UPGRADE_BACKUP")) {
++		goto handoff_failed;
++	}
+ 
+ 	blobmsg_for_each_attr(option, options, rem) {
+ 		const char *prefix = "UPGRADE_OPT_";
+ 		char value[11];
+ 		char *name;
+ 		char *c;
+-		int tmp;
++		uint32_t tmp;
+ 
+-		if (asprintf(&name, "%s%s", prefix, blobmsg_name(option)) <= 0)
++	if (asprintf(&name, "%s%s", prefix, blobmsg_name(option)) <= 0) {
++			if (root_fd >= 0)
++				goto handoff_failed;
+ 			continue;
++		}
+ 		for (c = name + strlen(prefix); *c; c++) {
+-			if (isalnum(*c) || *c == '_') {
+-				*c = toupper(*c);
++			if (isalnum((unsigned char)*c) || *c == '_') {
++				*c = toupper((unsigned char)*c);
+ 			} else {
+ 				c = NULL;
+ 				break;
+@@ -74,6 +249,8 @@
+ 			fprintf(stderr, "Option \"%s\" contains invalid characters\n",
+ 				blobmsg_name(option));
+ 			free(name);
++			if (root_fd >= 0)
++				goto handoff_failed;
+ 			continue;
+ 		}
+ 
+@@ -91,21 +268,56 @@
+ 			fprintf(stderr, "Option \"%s\" has unsupported type: %d\n",
+ 				blobmsg_name(option), blobmsg_type(option));
+ 			free(name);
++			if (root_fd >= 0)
++				goto handoff_failed;
+ 			continue;
+ 		}
++		if (root_fd >= 0 &&
++		    (!blobmsg_name(option)[0] || getenv(name))) {
++			free(name);
++			goto handoff_failed;
++		}
++		if (root_fd >= 0 &&
++		    !strcmp(name, "UPGRADE_OPT_USE_CURR_PART") &&
++		    tmp > 1) {
++			fprintf(stderr, "BE10000: invalid slot option\n");
++			free(name);
++			goto handoff_failed;
++		}
+ 		snprintf(value, sizeof(value), "%u", tmp);
+ 
+-		setenv(name, value, 1);
++		if (setenv(name, value, 1) && root_fd >= 0) {
++			free(name);
++			goto handoff_failed;
++		}
+ 
+ 		free(name);
+ 	}
+ 
+ 	execvp(argv[0], argv);
+ 
++handoff_failed:
++	if (root_fd >= 0 && managed_clear_options())
++		fprintf(stderr, "BE10000: option cleanup failed\n");
+ 	/* Cleanup on failure */
+-	fprintf(stderr, "Failed to exec upgraded.\n");
++	fprintf(stderr, "Upgrade handoff failed.\n");
+ 	unsetenv("WDTFD");
++	unsetenv("BE10000_MANAGED_UPGRADE");
+ 	watchdog_set_cloexec(true);
++	if (root_fd >= 0 && cwd_fd >= 0) {
++		if (fchdir(root_fd) || chroot(".") ||
++		    fchdir(cwd_fd)) {
++			fprintf(stderr, "BE10000: root recovery failed\n");
++			for (;;) {
++				watchdog_ping();
++				sleep(1);
++			}
++		}
++		close(root_fd);
++		close(cwd_fd);
++		return;
++	}
++
+ 	ret = chroot(".");
+ 	if (ret < 0) {
+ 		fprintf(stderr, "Failed to reset chroot, exiting.\n");
+--- a/sysupgrade.h
++++ b/sysupgrade.h
+@@ -16,6 +16,8 @@
+ 
+ struct blob_attr;
+ 
++int sysupgrade_prepare_managed_mode(void);
++
+ void sysupgrade_exec_upgraded(const char *prefix, char *path,
+ 			      const char *backup, char *command,
+ 			      struct blob_attr *options);
+--- a/system.c
++++ b/system.c
+@@ -822,6 +822,11 @@
+ 		return UBUS_STATUS_NOT_SUPPORTED;
+ 	}
+ 
++	if (sysupgrade_prepare_managed_mode()) {
++		sysupgrade_error(ctx, req, "Cannot identify upgrade platform");
++		return UBUS_STATUS_UNKNOWN_ERROR;
++	}
++
+ 	service_stop_all();
+ 
+ 	sysupgrade_exec_upgraded(blobmsg_get_string(tb[SYSUPGRADE_PREFIX]),
+--- a/initd/preinit.c
++++ b/initd/preinit.c
+@@ -75,6 +75,18 @@
+ 
+ 	fclose(sysupgrade);
+ 
++	if (sysupgrade_prepare_managed_mode() ||
++	    getenv("BE10000_MANAGED_UPGRADE")) {
++		ERROR("PREINIT upgrade refused: unsupported or unknown platform\n");
++		unsetenv("BE10000_MANAGED_UPGRADE");
++		if (unlink("/tmp/sysupgrade"))
++			ERROR("Cannot remove rejected PREINIT request: %m\n");
++		free(prefix);
++		free(path);
++		free(command);
++		return;
++	}
++
+ 	sysupgrade_exec_upgraded(prefix, path, NULL, command, NULL);
+ 
+ 	while (true)
+--- a/upgraded/upgraded.c
++++ b/upgraded/upgraded.c
+@@ -15,6 +15,7 @@
+ #define _GNU_SOURCE
+ 
+ #include <sys/reboot.h>
++#include <sys/wait.h>
+ 
+ #include <fcntl.h>
+ #include <stdio.h>
+@@ -33,11 +34,16 @@
+ 
+ static struct uloop_process upgrade_proc;
+ unsigned int debug = 2;
++static int managed_upgrade;
++static int upgrade_success;
++static int mode_mismatch;
+ 
+ static void upgrade_proc_cb(struct uloop_process *proc, int ret)
+ {
+ 	if (ret)
+ 		fprintf(stderr, "sysupgrade aborted with return code: %d\n", ret);
++	upgrade_success = (ret == 0);
++	mode_mismatch = WIFEXITED(ret) && WEXITSTATUS(ret) == 75;
+ 	uloop_end();
+ }
+ 
+@@ -63,6 +69,16 @@
+ 	uloop_run();
+ }
+ 
++static void __attribute__((noreturn)) managed_hold(void)
++{
++	fprintf(stderr, "BE10000: upgrade HOLD\n");
++	for (;;) {
++		watchdog_ping();
++		uloop_run();
++		sleep(1);
++	}
++}
++
+ int main(int argc, char **argv)
+ {
+ 	pid_t p = getpid();
+@@ -72,33 +88,62 @@
+ 		return 1;
+ 	}
+ 
++	const char *managed = getenv("BE10000_MANAGED_UPGRADE");
++	managed_upgrade = managed && !strcmp(managed, "1");
++
++	if (managed_upgrade) {
++		if (uloop_init()) {
++			watchdog_init(0);
++			fprintf(stderr, "BE10000: uloop init failed\n");
++			for (;;) {
++				watchdog_ping();
++				sleep(1);
++			}
++		}
++		watchdog_init(0);
++	}
++
+ 	int fd = open("/", O_DIRECTORY|O_PATH);
+ 	if (fd < 0) {
+ 		fprintf(stderr, "unable to open prefix directory: %m\n");
++		if (managed_upgrade)
++			managed_hold();
+ 		return 1;
+ 	}
+ 
+ 	if (chroot(".") < 0) {
+ 		fprintf(stderr, "failed to chroot: %m\n");
++		if (managed_upgrade)
++			managed_hold();
+ 		return 1;
+ 	}
+ 
+ 	if (fchdir(fd) == -1) {
+ 		fprintf(stderr, "failed to chdir to prefix directory: %m\n");
++		if (managed_upgrade)
++			managed_hold();
+ 		return 1;
+ 	}
+ 	close(fd);
+ 
+ 	if (argc != 3) {
+ 		fprintf(stderr, "sysupgrade stage 2 failed, invalid command line\n");
++		if (managed_upgrade)
++			managed_hold();
+ 		return 1;
+ 	}
+ 
+-	uloop_init();
+-	watchdog_init(0);
++	if (!managed_upgrade) {
++		uloop_init();
++		watchdog_init(0);
++	}
+ 	sysupgrade(argv[1], argv[2]);
+ 
+-	reboot(RB_AUTOBOOT);
++	if (!mode_mismatch && (!managed_upgrade || upgrade_success))
++		reboot(RB_AUTOBOOT);
++
++	if (managed_upgrade || mode_mismatch)
++		managed_hold();
+ 
+ 	return 0;
+ }

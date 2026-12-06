@@ -236,10 +236,10 @@ static int verify_snapshot(
 }
 
 
-static int compare_activation(
+static int compare_transition(
     const char *before_path,
     const char *after_path,
-    const char *active)
+    const char *active, int fallback)
 {
     unsigned char *before = NULL;
     unsigned char *after = NULL;
@@ -267,6 +267,12 @@ static int compare_activation(
 
     expected_after[0] = active[0];
     expected_after[2] = active[0];
+
+    if (fallback) {
+        expected_after[0] = active[0] == '0' ? '1' : '0';
+        expected_after[2] = expected_after[0];
+        expected_after[6] = '0';
+    }
 
     before = malloc(PART_SIZE);
     after = malloc(PART_SIZE);
@@ -301,7 +307,7 @@ static int compare_activation(
     }
 
     if (strcmp(new_flags, expected_after)) {
-        fail("after ENV is not expected pending state");
+        fail("after ENV is not expected transition state");
         goto out;
     }
 
@@ -323,22 +329,39 @@ static int compare_activation(
             !memcmp(a->value, b->value, a->value_len))
             continue;
 
-        if (a->name_len != strlen("flag_ota_reboot") ||
-            memcmp(a->name, "flag_ota_reboot", a->name_len)) {
-            fail("unrelated ENV variable changed");
-            goto out;
-        }
+        if (fallback) {
+            if (!((a->name_len == strlen(keys[0]) &&
+                   !memcmp(a->name, keys[0], a->name_len)) ||
+                  (a->name_len == strlen(keys[1]) &&
+                   !memcmp(a->name, keys[1], a->name_len)))) {
+                fail("unrelated ENV variable changed");
+                goto out;
+            }
+            if (a->value_len != 1 || b->value_len != 1 ||
+                a->value[0] != active[0] ||
+                b->value[0] != expected_after[0]) {
+                fail("invalid fallback flag transition");
+                goto out;
+            }
+        } else {
+            if (a->name_len != strlen("flag_ota_reboot") ||
+                memcmp(a->name, "flag_ota_reboot", a->name_len)) {
+                fail("unrelated ENV variable changed");
+                goto out;
+            }
 
-        if (a->value_len != 1 || b->value_len != 1 ||
-            a->value[0] != '0' || b->value[0] != '1') {
-            fail("invalid activation flag transition");
-            goto out;
+            if (a->value_len != 1 || b->value_len != 1 ||
+                a->value[0] != '0' || b->value[0] != '1') {
+                fail("invalid activation flag transition");
+                goto out;
+            }
+
         }
 
         changes++;
     }
 
-    if (changes != 1) {
+    if (changes != (fallback ? 2U : 1U)) {
         fail("unexpected number of ENV changes");
         goto out;
     }
@@ -346,9 +369,17 @@ static int compare_activation(
     printf("ENV_COMPARED_VARIABLES=%u\n", old_count);
     printf("ENV_CHANGED_VARIABLES=%u\n", changes);
 
-    puts("ENV_ALLOWED_CHANGE=flag_ota_reboot:0->1");
+    if (fallback) {
+        printf("ENV_ALLOWED_CHANGE=flag_boot_rootfs:%c->%c\n",
+               active[0], expected_after[0]);
+        printf("ENV_ALLOWED_CHANGE=flag_last_success:%c->%c\n",
+               active[0], expected_after[0]);
+    } else {
+        puts("ENV_ALLOWED_CHANGE=flag_ota_reboot:0->1");
+    }
     puts("ENV_UNRELATED_VARIABLES_UNCHANGED=PASS");
-    puts("ENV_ACTIVATION_COMPARE=PASS");
+    puts(fallback ? "ENV_FALLBACK_COMPARE=PASS" :
+                    "ENV_ACTIVATION_COMPARE=PASS");
 
     rc = 0;
 
@@ -370,13 +401,16 @@ int main(int argc, char **argv)
     int rc = 1;
 
     if (argc == 5 && !strcmp(argv[1], "compare-activation"))
-        return compare_activation(argv[2], argv[3], argv[4]);
+        return compare_transition(argv[2], argv[3], argv[4], 0);
+    if (argc == 5 && !strcmp(argv[1], "compare-fallback"))
+        return compare_transition(argv[2], argv[3], argv[4], 1);
 
     if (!((argc == 3 && !strcmp(argv[1], "inspect")) ||
           (argc == 4 && !strcmp(argv[1], "check"))))
         return fail(
             "usage: inspect FILE | check FILE FLAGS | "
-            "compare-activation BEFORE AFTER ACTIVE_SLOT");
+            "compare-activation BEFORE AFTER ACTIVE_SLOT | "
+            "compare-fallback BEFORE AFTER ACTIVE_SLOT");
 
     if (argc == 4) {
         if (strlen(argv[3]) != 11)

@@ -115,3 +115,18 @@ and licenses/.
 The corresponding source and build instructions
 must accompany binary distribution as required
 by the applicable licenses.
+
+## DEV-J-01: fallback validation
+
+Command:
+
+    be10000-ubi-verify check-fallback READBACK
+
+Supports STOCK-layout, legacy OpenWrt and native OpenWrt.
+Accepts supported post-attach UBI layouts and autoresized volumes.
+Rejects ambiguous LEB mappings and unsupported volume formats.
+Validates static volume CRCs, FIT hashes and DTB compatibility.
+
+Structural validation does not establish actual bootability.
+The verifier never authorizes or performs flash writes.
+Existing factory and sysupgrade validation policies are unchanged.

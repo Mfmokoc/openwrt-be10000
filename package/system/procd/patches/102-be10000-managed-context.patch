@@ -1,0 +1,459 @@
+--- a/system.c
++++ b/system.c
+@@ -763,6 +763,46 @@
+ 	ubus_send_reply(ctx, req, b.head);
+ }
+ 
++#include <strings.h>
++
++static int managed_prepare_request(const char *prefix,
++    const char *path, const char *backup, const char *command,
++    struct blob_attr *options, int force)
++{
++    struct blob_attr *opt;
++    int rem, current = 0, seen = 0;
++    unsigned int value;
++
++    if (!prefix || strcmp(prefix, "/tmp/root") ||
++        !path || strcmp(path, "/tmp/sysupgrade.img") ||
++        !command || strcmp(command, "/lib/upgrade/do_stage2") ||
++        (backup && strcmp(backup, "/tmp/sysupgrade.tgz")))
++        return -1;
++
++    if (options) {
++        blobmsg_for_each_attr(opt, options, rem) {
++            if (strcasecmp(blobmsg_name(opt), "use_curr_part"))
++                continue;
++            if (seen++)
++                return -1;
++            switch (blobmsg_type(opt)) {
++            case BLOBMSG_TYPE_INT8:
++                value = blobmsg_get_u8(opt); break;
++            case BLOBMSG_TYPE_INT16:
++                value = blobmsg_get_u16(opt); break;
++            case BLOBMSG_TYPE_INT32:
++                value = blobmsg_get_u32(opt); break;
++            default:
++                return -1;
++            }
++            if (value > 1)
++                return -1;
++            current = value;
++        }
++    }
++    return managed_prepare_context(path, backup, current, force, "ROM");
++}
++
+ static int sysupgrade(struct ubus_context *ctx, struct ubus_object *obj,
+ 		      struct ubus_request_data *req, const char *method,
+ 		      struct blob_attr *msg)
+@@ -783,6 +823,10 @@
+ 	bool valid, forceable, allow_backup;
+ 	enum vjson_state ret = VJSON_ERROR;
+ 	char *err;
++        static bool managed_blocked;
++        bool managed;
++        int prepare_rc;
++
+ 
+ 	if (!msg)
+ 		return UBUS_STATUS_INVALID_ARGUMENT;
+@@ -822,7 +866,7 @@
+ 		return UBUS_STATUS_NOT_SUPPORTED;
+ 	}
+ 
+-	if (sysupgrade_prepare_managed_mode()) {
++	if (managed_blocked || sysupgrade_prepare_managed_mode()) {
+ 		sysupgrade_error(ctx, req, "Cannot identify upgrade platform");
+ 		return UBUS_STATUS_UNKNOWN_ERROR;
+ 	}
+@@ -834,6 +878,26 @@
+ 		return UBUS_STATUS_UNKNOWN_ERROR;
+ 	}
+ 
++
++        managed = getenv("BE10000_MANAGED_UPGRADE") != NULL;
++        if (managed) {
++                prepare_rc = managed_prepare_request(
++                    blobmsg_get_string(tb[SYSUPGRADE_PREFIX]),
++                    blobmsg_get_string(tb[SYSUPGRADE_PATH]),
++                    tb[SYSUPGRADE_BACKUP] ? blobmsg_get_string(tb[SYSUPGRADE_BACKUP]) : NULL,
++                    tb[SYSUPGRADE_COMMAND] ? blobmsg_get_string(tb[SYSUPGRADE_COMMAND]) : NULL,
++                    tb[SYSUPGRADE_OPTIONS],
++                    tb[SYSUPGRADE_FORCE] && blobmsg_get_bool(tb[SYSUPGRADE_FORCE]));
++                if (prepare_rc) {
++                        if (prepare_rc == -2)
++                                managed_blocked = true;
++                        else
++                                managed_lock_release();
++                        unsetenv("BE10000_MANAGED_UPGRADE");
++                        sysupgrade_error(ctx, req, "BE10000 preparation failed");
++                        return UBUS_STATUS_UNKNOWN_ERROR;
++                }
++        }
+ 	service_stop_all();
+ 
+ 	sysupgrade_exec_upgraded(blobmsg_get_string(tb[SYSUPGRADE_PREFIX]),
+@@ -841,6 +905,13 @@
+ 				 tb[SYSUPGRADE_BACKUP] ? blobmsg_get_string(tb[SYSUPGRADE_BACKUP]) : NULL,
+ 				 tb[SYSUPGRADE_COMMAND] ? blobmsg_get_string(tb[SYSUPGRADE_COMMAND]) : NULL,
+ 				 tb[SYSUPGRADE_OPTIONS]);
++
++        if (managed && managed_cancel_context()) {
++                managed_blocked = true;
++                sysupgrade_error(ctx, req,
++                    "BE10000 cancellation failed; lock retained");
++                return UBUS_STATUS_UNKNOWN_ERROR;
++        }
+ 
+ 	managed_lock_release();
+ 
+--- a/sysupgrade.c
++++ b/sysupgrade.c
+@@ -37,6 +37,227 @@
+ #include <string.h>
+ 
+ static int managed_lock_fd = -1;
++
++struct managed_context {
++    char work[64];
++    char manifest[65];
++    char token[33];
++};
++
++static int managed_chars(const char *s, size_t n, const char *allowed)
++{
++    return strlen(s) == n && strspn(s, allowed) == n;
++}
++
++static int managed_parse_context(const char *buf, struct managed_context *out)
++{
++    struct managed_context ctx = {0};
++    const char *hex = "0123456789abcdef";
++    const char *alnum =
++        "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
++    const char *prefix = "/tmp/be10000-install.";
++    int consumed = -1;
++
++    if (!buf || !out)
++        return -1;
++
++    if (sscanf(buf, "WORK=%63[^\n]\nMANIFEST_SHA256=%64[0-9a-f]\n"
++               "TOKEN=%32[0-9a-f]%n", ctx.work, ctx.manifest,
++               ctx.token, &consumed) != 3)
++        return -1;
++
++    if (consumed < 0 || strcmp(buf + consumed, "\n"))
++        return -1;
++
++    if (strncmp(ctx.work, prefix, strlen(prefix)) ||
++        !managed_chars(ctx.work + strlen(prefix), 8, alnum) ||
++        !managed_chars(ctx.manifest, 64, hex) ||
++        !managed_chars(ctx.token, 32, hex))
++        return -1;
++
++    char canonical[256];
++    int n = snprintf(canonical, sizeof(canonical),
++        "WORK=%s\nMANIFEST_SHA256=%s\nTOKEN=%s\n",
++        ctx.work, ctx.manifest, ctx.token);
++    if (n < 0 || (size_t)n >= sizeof(canonical) ||
++        strcmp(buf, canonical))
++        return -1;
++
++    *out = ctx;
++    return 0;
++}
++
++
++/* Include in sysupgrade.c after watchdog.h; Linux >= 5.9. */
++#include <poll.h>
++#include <signal.h>
++#include <sys/syscall.h>
++#include <sys/wait.h>
++#include <time.h>
++
++static int64_t managed_now_ms(void)
++{
++    struct timespec t;
++    if (clock_gettime(CLOCK_MONOTONIC, &t)) return -1;
++    return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
++}
++
++/* 0: success; -1: failed and child reaped; -2: termination unconfirmed.
++ * Caller must retain transaction protection on uncertain failure. */
++static int managed_run_hook(int lockfd, char *const argv[], char *out,
++                            size_t cap, unsigned timeout_ms)
++{
++    int p[2], status, rc = -1, eof = 0;
++    size_t used = 0;
++    int64_t start, now, deadline;
++    pid_t pid, got;
++    siginfo_t info;
++    if (lockfd < 10 || !argv || !argv[0] || !out || cap < 2 || !timeout_ms)
++        return -1;
++    out[0] = 0;
++    start = managed_now_ms();
++    if (start < 0 || pipe2(p, O_CLOEXEC)) return -1;
++    deadline = start + timeout_ms;
++    pid = fork();
++    if (pid < 0) { close(p[0]); close(p[1]); return -1; }
++    if (!pid) {
++        sigset_t empty;
++        struct sigaction sa = { .sa_handler = SIG_DFL };
++        int nullfd;
++        if (setpgid(0, 0)) _exit(126);
++        sigemptyset(&empty);
++        sigemptyset(&sa.sa_mask);
++        if (sigprocmask(SIG_SETMASK, &empty, NULL)) _exit(126);
++        for (int s = 1; s < NSIG; s++)
++            if (s != SIGKILL && s != SIGSTOP) (void)sigaction(s, &sa, NULL);
++        nullfd = open("/dev/null", O_RDONLY | O_CLOEXEC);
++        if (nullfd < 0 || dup2(nullfd, 0) < 0 || dup2(p[1], 1) < 0 ||
++            dup2(lockfd, 9) != 9) _exit(126);
++        if (syscall(SYS_close_range, 3U, 8U, 0U) ||
++            syscall(SYS_close_range, 10U, ~0U, 0U)) _exit(126);
++        execv(argv[0], argv);
++        _exit(127);
++    }
++    close(p[1]);
++    /* Child also calls setpgid before exec; handle parent/child race. */
++    if (setpgid(pid, pid) && errno != EACCES && errno != ESRCH) goto stop;
++    if (fcntl(p[0], F_SETFL, O_NONBLOCK) < 0) goto stop;
++    for (;;) {
++        watchdog_ping();
++        now = managed_now_ms();
++        if (now < 0 || now >= deadline) goto stop;
++        if (!eof) {
++            char tmp[256];
++            ssize_t n = read(p[0], tmp, sizeof(tmp));
++            if (n > 0) {
++                if ((size_t)n >= cap - used || memchr(tmp, 0, (size_t)n)) goto stop;
++                memcpy(out + used, tmp, (size_t)n);
++                used += (size_t)n; out[used] = 0;
++            } else if (!n) eof = 1;
++            else if (errno != EAGAIN && errno != EINTR) goto stop;
++        }
++        memset(&info, 0, sizeof(info));
++        if (waitid(P_PID, pid, &info, WEXITED | WNOHANG | WNOWAIT)) {
++            if (errno == EINTR) continue;
++            goto stop;
++        }
++        if (info.si_pid == pid) {
++            if (info.si_code != CLD_EXITED || info.si_status != 0) goto stop;
++            if (eof) { rc = 0; break; }
++        }
++        struct pollfd fd = { .fd = eof ? -1 : p[0], .events = POLLIN };
++        if (poll(&fd, 1, 100) < 0 && errno != EINTR) goto stop;
++    }
++stop:
++    close(p[0]);
++    /* Keep leader unreaped until group cleanup; no PID reuse in this window. */
++    (void)kill(-pid, SIGKILL);
++    if (rc) (void)kill(pid, SIGKILL);
++    start = managed_now_ms();
++    for (;;) {
++        watchdog_ping();
++        got = waitpid(pid, &status, WNOHANG);
++        if (got == pid) break;
++        if (got < 0 && errno != EINTR) return -2;
++        now = managed_now_ms();
++        if (start < 0 || now < 0 || now - start >= 3000) return -2;
++        (void)poll(NULL, 0, 100);
++    }
++    if (rc || !WIFEXITED(status) || WEXITSTATUS(status)) { out[0] = 0; return -1; }
++    return 0;
++}
++
++
++static struct managed_context prepared_context;
++static int prepared_context_valid;
++
++int managed_prepare_context(const char *image, const char *backup,
++                            int current, int force, const char *verifier)
++{
++    char output[256];
++    char *args[] = {
++        "/usr/libexec/be10000-sysupgrade-prepare", "prepare",
++        (char *)image, (char *)(backup ? backup : ""),
++        current ? "1" : "0", force ? "1" : "0",
++        (char *)verifier, NULL
++    };
++    if (prepared_context_valid || !image || !verifier ||
++        current < 0 || current > 1 || force < 0 || force > 1 ||
++        (strcmp(verifier, "ROM") &&
++        !managed_chars(verifier, 64, "0123456789abcdef")))
++        return -1;
++    int rc = managed_run_hook(managed_lock_fd, args, output,
++                              sizeof(output), 120000);
++    if (rc)
++        return rc;
++    if (managed_parse_context(output, &prepared_context))
++        return -1;
++    prepared_context_valid = 1;
++    return 0;
++}
++
++int managed_cancel_context(void)
++{
++    char output[256];
++    char *args[] = {
++        "/usr/libexec/be10000-sysupgrade-prepare", "cancel",
++        prepared_context.work, prepared_context.manifest,
++        prepared_context.token, NULL
++    };
++    if (!prepared_context_valid)
++        return -1;
++    int rc = managed_run_hook(managed_lock_fd, args, output,
++                              sizeof(output), 120000);
++    if (rc)
++        return rc;
++    memset(&prepared_context, 0, sizeof(prepared_context));
++    prepared_context_valid = 0;
++    return 0;
++}
++
++
++static int managed_clear_context_env(void)
++{
++    int rc = 0;
++    if (unsetenv("BE10000_CONTEXT_WORK")) rc = -1;
++    if (unsetenv("BE10000_CONTEXT_SHA256")) rc = -1;
++    if (unsetenv("BE10000_CONTEXT_TOKEN")) rc = -1;
++    return rc;
++}
++
++static int managed_export_context(void)
++{
++    if (managed_clear_context_env() || !prepared_context_valid)
++        return -1;
++    if (setenv("BE10000_CONTEXT_WORK", prepared_context.work, 1) ||
++        setenv("BE10000_CONTEXT_SHA256", prepared_context.manifest, 1) ||
++        setenv("BE10000_CONTEXT_TOKEN", prepared_context.token, 1)) {
++        managed_clear_context_env();
++        return -1;
++    }
++    return 0;
++}
++
+ 
+ int managed_lock_acquire(void)
+ {
+@@ -395,9 +616,15 @@
+ 		goto handoff_failed;
+ 	}
+ 
++	if (root_fd >= 0 && managed_export_context())
++	    goto handoff_failed;
++
+ 	execvp(argv[0], argv);
+ 
+ handoff_failed:
++	if (root_fd >= 0) {
++		managed_clear_context_env();
++	}
+ 	if (root_fd >= 0 && managed_lock_cancel_exec())
+ 		fprintf(stderr, "BE10000: lock handoff cleanup failed\n");
+ 
+--- a/sysupgrade.h
++++ b/sysupgrade.h
+@@ -19,6 +19,8 @@
+ int sysupgrade_prepare_managed_mode(void);
+ int managed_lock_acquire(void);
+ void managed_lock_release(void);
++int managed_prepare_context(const char *, const char *, int, int, const char *);
++int managed_cancel_context(void);
+ 
+ void sysupgrade_exec_upgraded(const char *prefix, char *path,
+ 			      const char *backup, char *command,
+--- a/upgraded/upgraded.c
++++ b/upgraded/upgraded.c
+@@ -39,6 +39,79 @@
+ #include <string.h>
+ 
+ static int managed_lock_fd = -1;
++
++struct managed_context {
++    char work[64];
++    char manifest[65];
++    char token[33];
++};
++
++static int managed_chars(const char *s, size_t n, const char *allowed)
++{
++    return strlen(s) == n && strspn(s, allowed) == n;
++}
++
++static int managed_parse_context(const char *buf, struct managed_context *out)
++{
++    struct managed_context ctx = {0};
++    const char *hex = "0123456789abcdef";
++    const char *alnum =
++        "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
++    const char *prefix = "/tmp/be10000-install.";
++    int consumed = -1;
++
++    if (!buf || !out)
++        return -1;
++
++    if (sscanf(buf, "WORK=%63[^\n]\nMANIFEST_SHA256=%64[0-9a-f]\n"
++               "TOKEN=%32[0-9a-f]%n", ctx.work, ctx.manifest,
++               ctx.token, &consumed) != 3)
++        return -1;
++
++    if (consumed < 0 || strcmp(buf + consumed, "\n"))
++        return -1;
++
++    if (strncmp(ctx.work, prefix, strlen(prefix)) ||
++        !managed_chars(ctx.work + strlen(prefix), 8, alnum) ||
++        !managed_chars(ctx.manifest, 64, hex) ||
++        !managed_chars(ctx.token, 32, hex))
++        return -1;
++
++    char canonical[256];
++    int n = snprintf(canonical, sizeof(canonical),
++        "WORK=%s\nMANIFEST_SHA256=%s\nTOKEN=%s\n",
++        ctx.work, ctx.manifest, ctx.token);
++    if (n < 0 || (size_t)n >= sizeof(canonical) ||
++        strcmp(buf, canonical))
++        return -1;
++
++    *out = ctx;
++    return 0;
++}
++
++
++static int managed_receive_context(void)
++{
++    const char *work = getenv("BE10000_CONTEXT_WORK");
++    const char *hash = getenv("BE10000_CONTEXT_SHA256");
++    const char *token = getenv("BE10000_CONTEXT_TOKEN");
++    struct managed_context ctx;
++    char buf[256];
++    int n;
++
++    if (!work || !hash || !token)
++        return -1;
++
++    n = snprintf(buf, sizeof(buf),
++        "WORK=%s\nMANIFEST_SHA256=%s\nTOKEN=%s\n",
++        work, hash, token);
++
++    if (n < 0 || (size_t)n >= sizeof(buf))
++        return -1;
++
++    return managed_parse_context(buf, &ctx);
++}
++
+ 
+ static int managed_lock_receive(void)
+ {
+@@ -245,6 +318,9 @@
+ 		managed_hold();
+ 	}
+ 
++	if (managed_upgrade && managed_receive_context())
++	    managed_hold();
++
+ 	sysupgrade(argv[1], argv[2]);
+ 
+ 	if (!mode_mismatch && (!managed_upgrade || upgrade_success))

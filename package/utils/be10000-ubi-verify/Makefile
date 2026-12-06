@@ -4,10 +4,12 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=be10000-ubi-verify
 PKG_VERSION:=1.0
-PKG_RELEASE:=1
+PKG_RELEASE:=3
 
-PKG_LICENSE:=GPL-2.0-only LGPL-2.1-only
-PKG_LICENSE_FILES:=licenses/GPL-2.0 licenses/LGPL-2.1
+PKG_LICENSE:=GPL-2.0-only LGPL-2.1-only MIT
+PKG_LICENSE_FILES:=licenses/GPL-2.0 licenses/LGPL-2.1 licenses/json-c-MIT
+
+PKG_BUILD_DEPENDS:=libjson-c
 
 PKG_BUILD_DIR:=$(BUILD_DIR)/$(PKG_NAME)-$(PKG_VERSION)
 
@@ -22,10 +24,10 @@ endef
 
 define Package/be10000-ubi-verify/description
   Read-only verifier for Xiaomi BE10000 factory UBI images
-  and pre-attach NAND readback files.
+  sysupgrade TAR images and pre-attach NAND readback files.
   Checks UBI metadata, volume tables, capacity policy,
   FIT component hashes, DTB compatibility and SquashFS
-  superblock boundaries.
+  superblock boundaries, TAR structure and image metadata.
 endef
 
 define Build/Prepare
@@ -48,11 +50,14 @@ define Build/Compile
 		$(PKG_BUILD_DIR)/vendor/libfdt/fdt_ro.c \
 		$(PKG_BUILD_DIR)/vendor/sha1/sha1.c \
 		$(TARGET_LDFLAGS) -static \
+		$(STAGING_DIR)/usr/lib/libjson-c.a -lm \
 		-o $(PKG_BUILD_DIR)/be10000-ubi-verify
 endef
 
 define Package/be10000-ubi-verify/install
 	$(INSTALL_DIR) $(1)/usr/sbin
+	$(INSTALL_DIR) $(1)/usr/share/licenses/be10000-ubi-verify
+	$(INSTALL_DATA) ./licenses/json-c-MIT $(1)/usr/share/licenses/be10000-ubi-verify/
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/be10000-ubi-verify \
 		$(1)/usr/sbin/be10000-ubi-verify
 endef

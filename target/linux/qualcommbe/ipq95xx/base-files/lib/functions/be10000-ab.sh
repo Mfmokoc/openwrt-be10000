@@ -866,6 +866,12 @@ be10000_ab_locked() (
         return 1
     }
 
+    if [ -e /tmp/be10000-sysupgrade-pending ] ||
+       [ -L /tmp/be10000-sysupgrade-pending ]; then
+        be10000_ab_error "managed sysupgrade reservation exists"
+        return 1
+    fi
+
     "$@"
 )
 

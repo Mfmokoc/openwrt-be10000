@@ -8,3 +8,4 @@ cb0e3dc5bcbef11fdaffc4e4aada7821b6f0505c1569aed8f10f9ca724d2ec59  src/vendor/lib
 60b5b50538246a5ec265b52425c89ada993406a4acf35c8c3643be9feb8a2134  src/vendor/libfdt/libfdt_internal.h
 33b9bdd9d4af0d48a466cc8cc172a3aa4a9cae1566ec7c88911908dd699f7f14  src/vendor/sha1/sha1.c
 765687d0fdc584ca67b4fe402f9b84db7d25d3c8a11d99772bc2e3905632332f  src/vendor/sha1/sha1.h
+74c1e6ca5eba76b54d0ad00d4815c8315c1b3bc45ff99de61d103dc92486284c  licenses/json-c-MIT
