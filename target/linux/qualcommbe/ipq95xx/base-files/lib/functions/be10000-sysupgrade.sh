@@ -1131,12 +1131,25 @@ be10000_sysupgrade_validate_input_locked() (
 
     be10000_install_check_inherited_lock >&2 || return 1
     be10000_install_check_ram_tmp >&2 || return 1
-    [ "$image" = /tmp/sysupgrade.img ] || return 1
+    # Accept native sysupgrade image names without an extra
+    # public staging copy. Keep the private transaction copy.
+    case "$image" in
+        /tmp/?*) ;;
+        *) return 1 ;;
+    esac
+
     [ -f "$image" ] && [ ! -L "$image" ] || return 1
     [ -s "$image" ] || return 1
-    [ "$(stat -c '%u:%h' "$image")" = 0:1 ] || return 1
 
-    before="$(be10000_install_sha256 "$image")" || return 1
+    # Native sysupgrade supplies a resolved absolute path.
+    [ "$(readlink -f "$image")" = "$image" ] || return 1
+
+    [ "$(stat -c '%u:%h' "$image")" = 0:1 ] || return 1
+    [ "$(stat -c '%d' "$image")" = "$(stat -c '%d' /tmp)" ] || return 1
+    [ "$(stat -f -c '%T' "$image")" = tmpfs ] || return 1
+
+    before="$(sha256sum < "$image")" || return 1
+    before="${before%% *}"
     rc=0
     /usr/sbin/be10000-ubi-verify check-sysupgrade "$image" >&2 || rc=$?
 
@@ -1145,7 +1158,8 @@ be10000_sysupgrade_validate_input_locked() (
         *) return 1 ;;
     esac
 
-    after="$(be10000_install_sha256 "$image")" || return 1
+    after="$(sha256sum < "$image")" || return 1
+    after="${after%% *}"
     [ "$before" = "$after" ] || return 1
     printf '%s\n' "$after"
 )
@@ -1168,7 +1182,8 @@ be10000_sysupgrade_stage_image_locked() (
     cat "$image" > "$copy" || return 1
     chmod 400 "$copy" || return 1
     [ "$(be10000_install_sha256 "$copy")" = "$digest" ] || return 1
-    [ "$(be10000_install_sha256 "$image")" = "$digest" ] || return 1
+    rc="$(sha256sum < "$image")" || return 1
+    [ "${rc%% *}" = "$digest" ] || return 1
 
     rc=0
     /usr/sbin/be10000-ubi-verify check-sysupgrade "$copy" >&2 || rc=$?

@@ -15,7 +15,7 @@
 +    unsigned int value;
 +
 +    if (!prefix || strcmp(prefix, "/tmp/root") ||
-+        !path || strcmp(path, "/tmp/sysupgrade.img") ||
++        !path || strncmp(path, "/tmp/", 5) || !path[5] ||
 +        !command || strcmp(command, "/lib/upgrade/do_stage2") ||
 +        (backup && strcmp(backup, "/tmp/sysupgrade.tgz")))
 +        return -1;
