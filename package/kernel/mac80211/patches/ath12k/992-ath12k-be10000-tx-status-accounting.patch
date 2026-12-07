@@ -1,0 +1,49 @@
+--- a/drivers/net/wireless/ath/ath12k/dp_tx.c
++++ b/drivers/net/wireless/ath/ath12k/dp_tx.c
+@@ -928,7 +928,8 @@
+ 	 * Might end up reporting it out-of-band from HTT stats.
+ 	 */
+ 
+-	ath12k_dp_tx_update_txcompl(ar, ts);
++	if (ts->flags & HAL_TX_STATUS_FLAGS_RATE_STATS_VALID)
++		ath12k_dp_tx_update_txcompl(ar, ts);
+ 
+ 	spin_lock_bh(&ab->base_lock);
+ 	peer = ath12k_peer_find_by_id(ab, ts->peer_id);
+@@ -967,6 +968,9 @@
+ {
+ 	u32 info0 = le32_to_cpu(desc->rate_stats.info0);
+ 
++	/* Do not inherit status from the previous descriptor. */
++	memset(ts, 0, sizeof(*ts));
++
+ 	ts->buf_rel_source =
+ 		le32_get_bits(desc->info0, HAL_WBM_COMPL_TX_INFO0_REL_SRC_MODULE);
+ 	if (ts->buf_rel_source != HAL_WBM_REL_SRC_MODULE_FW &&
+@@ -988,6 +992,7 @@
+ 				     HAL_WBM_COMPL_TX_INFO2_ACK_FRAME_RSSI);
+ 
+ 	if (info0 & HAL_TX_RATE_STATS_INFO0_VALID) {
++		ts->flags |= HAL_TX_STATUS_FLAGS_RATE_STATS_VALID;
+ 		ts->pkt_type = u32_get_bits(info0, HAL_TX_RATE_STATS_INFO0_PKT_TYPE);
+ 		ts->mcs = u32_get_bits(info0, HAL_TX_RATE_STATS_INFO0_MCS);
+ 		ts->sgi = u32_get_bits(info0, HAL_TX_RATE_STATS_INFO0_SGI);
+@@ -1081,10 +1086,14 @@
+ 
+ 		rel_status = le32_get_bits(tx_status->info0,
+ 					   HAL_WBM_COMPL_TX_INFO0_TQM_RELEASE_REASON);
+-		if (likely(rel_status < ARRAY_SIZE(ab->device_stats.tqm_rel_reason)))
+-			ab->device_stats.tqm_rel_reason[rel_status]++;
+-		else
+-			WARN_ON_ONCE(1);
++		/* FW completions use a different payload. */
++		if (buf_rel_source == HAL_WBM_REL_SRC_MODULE_TQM) {
++			if (likely(rel_status <
++				   ARRAY_SIZE(ab->device_stats.tqm_rel_reason)))
++				ab->device_stats.tqm_rel_reason[rel_status]++;
++			else
++				WARN_ON_ONCE(1);
++		}
+ 
+ 		/* Release descriptor as soon as extracting necessary info
+ 		 * to reduce contention

@@ -1,0 +1,34 @@
+--- a/drivers/net/wireless/ath/ath12k/dp_tx.c
++++ b/drivers/net/wireless/ath/ath12k/dp_tx.c
+@@ -667,7 +667,10 @@
+ 
+ 	wbm_status = le32_get_bits(status_desc->info0,
+ 				   HTT_TX_WBM_COMP_INFO0_STATUS);
+-	ab->device_stats.fw_tx_status[wbm_status]++;
++	if (likely(wbm_status < ARRAY_SIZE(ab->device_stats.fw_tx_status)))
++		ab->device_stats.fw_tx_status[wbm_status]++;
++	else
++		WARN_ON_ONCE(1);
+ 
+ 	switch (wbm_status) {
+ 	case HAL_WBM_REL_HTT_TX_COMP_STATUS_OK:
+@@ -1071,11 +1074,17 @@
+ 		/* Find the HAL_WBM_RELEASE_INFO0_REL_SRC_MODULE value */
+ 		buf_rel_source = le32_get_bits(tx_status->info0,
+ 					       HAL_WBM_RELEASE_INFO0_REL_SRC_MODULE);
+-		ab->device_stats.tx_wbm_rel_source[buf_rel_source]++;
++		if (likely(buf_rel_source < ARRAY_SIZE(ab->device_stats.tx_wbm_rel_source)))
++			ab->device_stats.tx_wbm_rel_source[buf_rel_source]++;
++		else
++			WARN_ON_ONCE(1);
+ 
+ 		rel_status = le32_get_bits(tx_status->info0,
+ 					   HAL_WBM_COMPL_TX_INFO0_TQM_RELEASE_REASON);
+-		ab->device_stats.tqm_rel_reason[rel_status]++;
++		if (likely(rel_status < ARRAY_SIZE(ab->device_stats.tqm_rel_reason)))
++			ab->device_stats.tqm_rel_reason[rel_status]++;
++		else
++			WARN_ON_ONCE(1);
+ 
+ 		/* Release descriptor as soon as extracting necessary info
+ 		 * to reduce contention

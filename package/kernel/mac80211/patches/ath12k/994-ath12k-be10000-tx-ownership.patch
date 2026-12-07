@@ -1,0 +1,149 @@
+--- a/drivers/net/wireless/ath/ath12k/dp.c
++++ b/drivers/net/wireless/ath/ath12k/dp.c
+@@ -1210,7 +1210,7 @@
+ 				continue;
+ 
+ 			skb_cb = ATH12K_SKB_CB(skb);
+-			if (skb_cb->paddr_ext_desc) {
++			if (tx_desc_info->skb_ext_desc) {
+ 				dma_unmap_single(ab->dev,
+ 						 skb_cb->paddr_ext_desc,
+ 						 tx_desc_info->skb_ext_desc->len,
+--- a/drivers/net/wireless/ath/ath12k/dp_tx.c
++++ b/drivers/net/wireless/ath/ath12k/dp_tx.c
+@@ -220,12 +220,13 @@
+ }
+ 
+ int ath12k_dp_tx(struct ath12k *ar, struct ath12k_link_vif *arvif,
+-		 struct sk_buff *skb, bool gsn_valid, int mcbc_gsn,
++		 struct sk_buff **pskb, bool gsn_valid, int mcbc_gsn,
+ 		 bool is_mcast)
+ {
++	struct sk_buff *skb = *pskb;
+ 	struct ath12k_base *ab = ar->ab;
+ 	struct ath12k_dp *dp = &ab->dp;
+-	struct hal_tx_info ti = {};
++	struct hal_tx_info ti = {}, prepared_ti;
+ 	struct ath12k_tx_desc_info *tx_desc;
+ 	struct ieee80211_tx_info *info = IEEE80211_SKB_CB(skb);
+ 	struct ath12k_skb_cb *skb_cb = ATH12K_SKB_CB(skb);
+@@ -241,6 +242,7 @@
+ 	int ret;
+ 	u8 ring_selector, ring_map = 0;
+ 	bool tcl_ring_retry;
++	bool payload_prepared = false;
+ 	bool msdu_ext_desc = false;
+ 	bool add_htt_metadata = false;
+ 	u32 iova_mask = ab->hw_params->iova_mask;
+@@ -266,6 +268,8 @@
+ 	ring_selector = ab->hw_params->hw_ops->get_ring_selector(skb);
+ 
+ tcl_ring_sel:
++	if (payload_prepared)
++		ti = prepared_ti;
+ 	tcl_ring_retry = false;
+ 	ti.ring_id = ring_selector % ab->hw_params->max_tx_ring;
+ 
+@@ -278,6 +282,10 @@
+ 	if (!tx_desc)
+ 		return -ENOMEM;
+ 
++	/* Retry only mapping and enqueue, not payload mutation. */
++	if (payload_prepared)
++		goto map;
++
+ 	ti.bank_id = arvif->bank_id;
+ 	ti.meta_data_flags = arvif->tcl_metadata;
+ 
+@@ -370,6 +378,8 @@
+ 	if (iova_mask &&
+ 	    (unsigned long)skb->data & iova_mask) {
+ 		ret = ath12k_dp_tx_align_payload(ab, &skb);
++		/* On failure the caller must free the current skb. */
++		*pskb = skb;
+ 		if (ret) {
+ 			ath12k_warn(ab, "failed to align TX buffer %d\n", ret);
+ 			/* don't bail out, give original buffer
+@@ -385,6 +395,11 @@
+ 		hdr = (void *)skb->data;
+ 	}
+ map:
++	if (!payload_prepared) {
++		prepared_ti = ti;
++		payload_prepared = true;
++	}
++	hdr = (void *)skb->data;
+ 	ti.paddr = dma_map_single(ab->dev, skb->data, skb->len, DMA_TO_DEVICE);
+ 	if (dma_mapping_error(ab->dev, ti.paddr)) {
+ 		atomic_inc(&ab->device_stats.tx_err.misc_fail);
+@@ -450,9 +465,10 @@
+ 
+ 		ti.paddr = dma_map_single(ab->dev, skb_ext_desc->data,
+ 					  skb_ext_desc->len, DMA_TO_DEVICE);
+-		ret = dma_mapping_error(ab->dev, ti.paddr);
+-		if (ret)
++		if (dma_mapping_error(ab->dev, ti.paddr)) {
++			ret = -ENOMEM;
+ 			goto fail_free_ext_skb;
++		}
+ 
+ 		ti.data_len = skb_ext_desc->len;
+ 		ti.type = HAL_TCL_DESC_TYPE_EXT_DESC;
+@@ -558,7 +574,7 @@
+ 	ar = ab->pdevs[pdev_id].ar;
+ 
+ 	dma_unmap_single(ab->dev, skb_cb->paddr, msdu->len, DMA_TO_DEVICE);
+-	if (skb_cb->paddr_ext_desc) {
++	if (desc_params->skb_ext_desc) {
+ 		dma_unmap_single(ab->dev, skb_cb->paddr_ext_desc,
+ 				 desc_params->skb_ext_desc->len, DMA_TO_DEVICE);
+ 		dev_kfree_skb_any(desc_params->skb_ext_desc);
+@@ -598,7 +614,7 @@
+ 		wake_up(&ar->dp.tx_empty_waitq);
+ 
+ 	dma_unmap_single(ab->dev, skb_cb->paddr, msdu->len, DMA_TO_DEVICE);
+-	if (skb_cb->paddr_ext_desc) {
++	if (desc_params->skb_ext_desc) {
+ 		dma_unmap_single(ab->dev, skb_cb->paddr_ext_desc,
+ 				 desc_params->skb_ext_desc->len, DMA_TO_DEVICE);
+ 		dev_kfree_skb_any(desc_params->skb_ext_desc);
+@@ -855,7 +871,7 @@
+ 	ab->device_stats.tx_completed[ring]++;
+ 
+ 	dma_unmap_single(ab->dev, skb_cb->paddr, msdu->len, DMA_TO_DEVICE);
+-	if (skb_cb->paddr_ext_desc) {
++	if (desc_params->skb_ext_desc) {
+ 		dma_unmap_single(ab->dev, skb_cb->paddr_ext_desc,
+ 				 desc_params->skb_ext_desc->len, DMA_TO_DEVICE);
+ 		dev_kfree_skb_any(desc_params->skb_ext_desc);
+--- a/drivers/net/wireless/ath/ath12k/dp_tx.h
++++ b/drivers/net/wireless/ath/ath12k/dp_tx.h
+@@ -17,7 +17,7 @@
+ 
+ int ath12k_dp_tx_htt_h2t_ver_req_msg(struct ath12k_base *ab);
+ int ath12k_dp_tx(struct ath12k *ar, struct ath12k_link_vif *arvif,
+-		 struct sk_buff *skb, bool gsn_valid, int mcbc_gsn,
++		 struct sk_buff **pskb, bool gsn_valid, int mcbc_gsn,
+ 		 bool is_mcast);
+ void ath12k_dp_tx_completion_handler(struct ath12k_base *ab, int ring_id);
+ 
+--- a/drivers/net/wireless/ath/ath12k/mac.c
++++ b/drivers/net/wireless/ath/ath12k/mac.c
+@@ -8898,7 +8898,7 @@
+ 	if (!vif->valid_links || !is_mcast || is_dvlan ||
+ 	    (skb_cb->flags & ATH12K_SKB_HW_80211_ENCAP) ||
+ 	    test_bit(ATH12K_FLAG_RAW_MODE, &ar->ab->dev_flags)) {
+-		ret = ath12k_dp_tx(ar, arvif, skb, false, 0, is_mcast);
++		ret = ath12k_dp_tx(ar, arvif, &skb, false, 0, is_mcast);
+ 		if (unlikely(ret)) {
+ 			ath12k_warn(ar->ab, "failed to transmit frame %d\n", ret);
+ 			ieee80211_free_txskb(ar->ah->hw, skb);
+@@ -8960,7 +8960,7 @@
+ 
+ skip_peer_find:
+ 			ret = ath12k_dp_tx(tmp_ar, tmp_arvif,
+-					   msdu_copied, true, mcbc_gsn, is_mcast);
++					   &msdu_copied, true, mcbc_gsn, is_mcast);
+ 			if (unlikely(ret)) {
+ 				if (ret == -ENOMEM) {
+ 					/* Drops are expected during heavy multicast

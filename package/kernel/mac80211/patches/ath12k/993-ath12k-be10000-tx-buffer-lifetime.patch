@@ -1,0 +1,94 @@
+--- a/drivers/net/wireless/ath/ath12k/dp.c
++++ b/drivers/net/wireless/ath/ath12k/dp.c
+@@ -1800,9 +1800,6 @@
+ 		dp->tx_ring[i].tx_status = kmalloc(size, GFP_KERNEL);
+ 		if (!dp->tx_ring[i].tx_status) {
+ 			ret = -ENOMEM;
+-			/* FIXME: The allocated tx status is not freed
+-			 * properly here
+-			 */
+ 			goto fail_cmn_reoq_cleanup;
+ 		}
+ 	}
+@@ -1822,6 +1819,11 @@
+ 	ath12k_dp_rx_free(ab);
+ 
+ fail_cmn_reoq_cleanup:
++	for (i = 0; i < ab->hw_params->max_tx_ring; i++) {
++		kfree(dp->tx_ring[i].tx_status);
++		dp->tx_ring[i].tx_status = NULL;
++	}
++
+ 	ath12k_dp_reoq_lut_cleanup(ab);
+ 
+ fail_cmn_srng_cleanup:
+--- a/drivers/net/wireless/ath/ath12k/dp_tx.c
++++ b/drivers/net/wireless/ath/ath12k/dp_tx.c
+@@ -381,6 +381,7 @@
+ 		/* hdr is pointing to a wrong place after alignment,
+ 		 * so refresh it for later use.
+ 		 */
++		skb_cb = ATH12K_SKB_CB(skb);
+ 		hdr = (void *)skb->data;
+ 	}
+ map:
+@@ -416,6 +417,8 @@
+ 	}
+ 
+ 	tx_desc->skb = skb;
++	tx_desc->skb_ext_desc = NULL;
++	skb_cb->paddr_ext_desc = 0;
+ 	tx_desc->mac_id = ar->pdev_idx;
+ 	ti.desc_id = tx_desc->desc_id;
+ 	ti.data_len = skb->len;
+@@ -504,27 +507,30 @@
+ 
+ 	ath12k_hal_tx_cmd_desc_setup(ab, hal_tcl_desc, &ti);
+ 
+-	ath12k_hal_srng_access_end(ab, tcl_ring);
+-
+-	spin_unlock_bh(&tcl_ring->lock);
+-
+ 	ath12k_dbg_dump(ab, ATH12K_DBG_DP_TX, NULL, "dp tx msdu: ",
+ 			skb->data, skb->len);
+ 
++	/* Completion can run as soon as the descriptor is published. */
+ 	atomic_inc(&ar->dp.num_tx_pending);
++	ath12k_hal_srng_access_end(ab, tcl_ring);
++
++	spin_unlock_bh(&tcl_ring->lock);
+ 
+ 	return 0;
+ 
+ fail_unmap_dma_ext:
+-	if (skb_cb->paddr_ext_desc)
++	if (skb_ext_desc) {
+ 		dma_unmap_single(ab->dev, skb_cb->paddr_ext_desc,
+-				 skb_ext_desc->len,
+-				 DMA_TO_DEVICE);
++				 skb_ext_desc->len, DMA_TO_DEVICE);
++		skb_cb->paddr_ext_desc = 0;
++	}
+ fail_free_ext_skb:
+ 	kfree_skb(skb_ext_desc);
++	skb_ext_desc = NULL;
+ 
+ fail_unmap_dma:
+-	dma_unmap_single(ab->dev, ti.paddr, ti.data_len, DMA_TO_DEVICE);
++	/* ti may describe the extension rather than the payload. */
++	dma_unmap_single(ab->dev, skb_cb->paddr, skb->len, DMA_TO_DEVICE);
+ 
+ fail_remove_tx_buf:
+ 	ath12k_dp_tx_release_txbuf(dp, tx_desc, pool_id);
+@@ -1102,6 +1108,11 @@
+ 		if (ts.buf_rel_source == HAL_WBM_REL_SRC_MODULE_FW) {
+ 			ath12k_dp_tx_process_htt_tx_complete(ab, (void *)tx_status,
+ 							     tx_ring, &desc_params);
++			continue;
++		}
++
++		if (WARN_ON_ONCE(ts.buf_rel_source != HAL_WBM_REL_SRC_MODULE_TQM)) {
++			ath12k_dp_tx_free_txbuf(ab, tx_ring, &desc_params);
+ 			continue;
+ 		}
+ 
