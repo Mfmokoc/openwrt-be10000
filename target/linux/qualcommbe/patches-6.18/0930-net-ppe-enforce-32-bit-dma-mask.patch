@@ -1,0 +1,24 @@
+Subject: net: ppe: enforce 32-bit EDMA DMA address width
+
+--- a/drivers/net/ethernet/qualcomm/ppe/ppe.c
++++ b/drivers/net/ethernet/qualcomm/ppe/ppe.c
+@@ -5,6 +5,7 @@
+ 
+ /* PPE platform device probe, DTSI parser and PPE clock initializations. */
+ 
++#include <linux/dma-mapping.h>
+ #include <linux/clk.h>
+ #include <linux/interconnect.h>
+ #include <linux/kernel.h>
+@@ -210,6 +211,11 @@
+ 	struct ppe_device *ppe_dev;
+ 	void __iomem *base;
+ 
++	/* EDMA descriptors and ring bases carry 32-bit DMA addresses. */
++	ret = dma_set_mask_and_coherent(dev, DMA_BIT_MASK(32));
++	if (ret)
++		return dev_err_probe(dev, ret, "PPE 32-bit DMA mask failed\n");
++
+ 	if (of_device_is_compatible(dev->of_node, "qcom,ipq5332-ppe")) {
+ 		ppe_icc_data = ipq5332_icc_data;
+ 		num_icc = ARRAY_SIZE(ipq5332_icc_data);

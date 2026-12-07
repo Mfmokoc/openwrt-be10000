@@ -1,0 +1,57 @@
+Subject: net: ppe: guard unavailable DSA transports
+
+Preserve donor transport implementations and reject unsupported
+offload paths when the required DSA protocol APIs are absent.
+
+--- a/drivers/net/ethernet/qualcomm/ppe/ppe_flowtable.c
++++ b/drivers/net/ethernet/qualcomm/ppe/ppe_flowtable.c
+@@ -2908,6 +2908,9 @@
+ static int ppe_ft_dsa_resolve(struct net_device *dev,
+ 			      struct ppe_ft_dsa_path *path)
+ {
++#if defined(DSA_TAG_PROTO_QCA_4B_VALUE) && \
++    defined(DSA_TAG_PROTO_QCA_8021Q_VALUE) && \
++    defined(DSA_TAG_PROTO_RTL837X_8021AD_VALUE)
+ 	struct ppe_ft_dsa_path resolved = { .vid = -1 };
+ 	struct dsa_port *dp;
+ 	int mode;
+@@ -2949,6 +2952,9 @@
+ 	if (path)
+ 		*path = resolved;
+ 	return mode;
++#else
++	return -EOPNOTSUPP;
++#endif
+ }
+ 
+ /* Return one only when the current request and hardware owner both match. */
+--- a/drivers/net/ethernet/qualcomm/ppe/ppe_vp.c
++++ b/drivers/net/ethernet/qualcomm/ppe/ppe_vp.c
+@@ -238,9 +238,13 @@
+ 	dp = dsa_port_from_netdev(dev);
+ 	if (IS_ERR(dp))
+ 		return PTR_ERR(dp);
++#ifdef DSA_TAG_PROTO_QCA_4B_VALUE
+ 	if (!dp->cpu_dp || !dp->cpu_dp->tag_ops ||
+ 	    dp->cpu_dp->tag_ops->proto != DSA_TAG_PROTO_QCA_4B)
+ 		return -EOPNOTSUPP;
++#else
++	return -EOPNOTSUPP;
++#endif
+ 
+ 	conduit = dsa_port_to_conduit(dp);
+ 	if (!conduit || !edma_port_dev_check(conduit))
+@@ -952,9 +956,13 @@
+ 	    cvid >= VLAN_VID_MASK)
+ 		return -EOPNOTSUPP;
+ 	dp = dsa_port_from_netdev(dev);
++#ifdef DSA_TAG_PROTO_RTL837X_8021AD_VALUE
+ 	if (IS_ERR(dp) || !dp->cpu_dp || !dp->cpu_dp->tag_ops ||
+ 	    dp->cpu_dp->tag_ops->proto != DSA_TAG_PROTO_RTL837X_8021AD)
+ 		return -EOPNOTSUPP;
++#else
++	return -EOPNOTSUPP;
++#endif
+ 	conduit = dsa_port_to_conduit(dp);
+ 	if (!edma_port_dev_check(conduit))
+ 		return -EOPNOTSUPP;

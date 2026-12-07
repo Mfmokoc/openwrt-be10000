@@ -1,0 +1,30 @@
+Subject: net: ppe: unmap all TX buffers before releasing skb
+
+--- a/drivers/net/ethernet/qualcomm/ppe/edma_tx.c
++++ b/drivers/net/ethernet/qualcomm/ppe/edma_tx.c
+@@ -144,11 +144,23 @@
+ 	if (!txdesc_ring->maps)
+ 		return;
+ 
++	/* DMA and producers must already be stopped by the caller.
++	 * A packet may wrap around the end of the descriptor ring.
++	 * Unmap every buffer before freeing any owning skb.
++	 */
+ 	for (i = 0; i < txdesc_ring->count; i++) {
++		struct edma_tx_map *map = &txdesc_ring->maps[i];
+ 		struct sk_buff *skb;
+ 
+-		skb = edma_tx_map_unmap(dev, &txdesc_ring->maps[i]);
+-		dev_kfree_skb_any(skb);
++		skb = edma_tx_map_unmap(dev, map);
++		map->skb = skb;
++	}
++
++	for (i = 0; i < txdesc_ring->count; i++) {
++		struct edma_tx_map *map = &txdesc_ring->maps[i];
++
++		dev_kfree_skb_any(map->skb);
++		map->skb = NULL;
+ 	}
+ }
+ 

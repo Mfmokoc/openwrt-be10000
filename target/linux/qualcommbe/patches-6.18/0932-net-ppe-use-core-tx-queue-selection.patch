@@ -1,0 +1,30 @@
+Subject: net: ppe: use core network TX queue selection
+
+--- a/drivers/net/ethernet/qualcomm/ppe/edma_port.c
++++ b/drivers/net/ethernet/qualcomm/ppe/edma_port.c
+@@ -82,17 +82,6 @@
+ 
+ 	edma_cfg_tx_napi_delete(port_id);
+ 	edma_cfg_tx_rings_disable(port_id);
+-}
+-
+-static u16 __maybe_unused edma_port_select_queue(__maybe_unused struct net_device *netdev,
+-						 __maybe_unused struct sk_buff *skb,
+-				__maybe_unused struct net_device *sb_dev)
+-{
+-	int cpu = get_cpu();
+-
+-	put_cpu();
+-
+-	return cpu;
+ }
+ 
+ static int edma_port_open(struct net_device *netdev)
+@@ -456,7 +445,6 @@
+ 	.ndo_change_mtu = edma_port_change_mtu,
+ 	.ndo_eth_ioctl = edma_port_ioctl,
+ 	.ndo_features_check = edma_port_feature_check,
+-	.ndo_select_queue = edma_port_select_queue,
+ 	.ndo_setup_tc = edma_port_setup_tc,
+ 	.ndo_get_port_parent_id = edma_port_get_port_parent_id,
+ };

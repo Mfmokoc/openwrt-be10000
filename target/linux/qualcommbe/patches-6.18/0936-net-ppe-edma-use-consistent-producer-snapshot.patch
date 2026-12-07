@@ -1,0 +1,32 @@
+Subject: net: ppe: use a consistent TX producer snapshot
+
+Use the same producer index for hardware availability and DMA
+sidecar scanning. Reject unavailable consumer register reads.
+
+--- a/drivers/net/ethernet/qualcomm/ppe/edma_tx.c
++++ b/drivers/net/ethernet/qualcomm/ppe/edma_tx.c
+@@ -688,19 +688,21 @@
+ 	u32 data = 0, avail = 0, hw_next_to_clean = 0;
+ 	struct regmap *regmap = ppe_dev->regmap;
+ 	u32 reg, index, available = 0;
++	u32 prod_idx = READ_ONCE(txdesc_ring->prod_idx);
+ 
+ 	reg = EDMA_BASE_OFFSET + EDMA_REG_TXDESC_CONS_IDX(txdesc_ring->id);
+-	regmap_read(regmap, reg, &data);
++	if (unlikely(regmap_read(regmap, reg, &data)))
++		return 0;
+ 	hw_next_to_clean = data & EDMA_TXDESC_CONS_IDX_MASK;
+ 
+ 	avail = EDMA_DESC_AVAIL_COUNT(hw_next_to_clean - 1,
+-				      txdesc_ring->prod_idx, EDMA_TX_RING_SIZE);
++				      prod_idx, EDMA_TX_RING_SIZE);
+ 
+ 	/* A consumed hardware descriptor may still own a DMA mapping
+ 	 * until its completion has been processed. Only advertise
+ 	 * consecutive descriptors whose sidecars are also reusable.
+ 	 */
+-	index = txdesc_ring->prod_idx;
++	index = prod_idx;
+ 	while (available < avail) {
+ 		struct edma_tx_map *map = &txdesc_ring->maps[index];
+ 

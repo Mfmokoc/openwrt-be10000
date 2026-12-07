@@ -1,0 +1,29 @@
+Subject: net: ppe: handle zero-budget TX NAPI polling
+
+--- a/drivers/net/ethernet/qualcomm/ppe/edma_tx.c
++++ b/drivers/net/ethernet/qualcomm/ppe/edma_tx.c
+@@ -283,7 +283,10 @@
+ 	 * the IRQ is affine to. Waking the current CPU's queue leaves any
+ 	 * other stopped queue stopped forever once its ring fills.
+ 	 */
+-	if (napi_budget) {
++	/* All completion calls are from the TX NAPI poll,
++	 * including zero-budget polling.
++	 */
++	{
+ 		queue_id = (txcmpl_ring->id - edma_ctx->hw_info->txcmpl->ring_start) %
+ 			   num_possible_cpus();
+ 		nq = netdev_get_tx_queue(txcmpl_ring->napi.dev, queue_id);
+@@ -315,6 +318,12 @@
+ 	unsigned long flags;
+ 	int work_done = 0;
+ 	u32 data, reg;
++
++	/* A zero RX budget still permits TX completions. */
++	if (unlikely(!budget)) {
++		edma_tx_complete(NAPI_POLL_WEIGHT, txcmpl_ring, 0);
++		return 0;
++	}
+ 
+ 	do {
+ 		work_done += edma_tx_complete(budget - work_done, txcmpl_ring,

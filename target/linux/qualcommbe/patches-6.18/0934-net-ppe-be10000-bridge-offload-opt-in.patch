@@ -1,0 +1,61 @@
+Subject: net: ppe: make BE10000 bridge offload opt-in
+
+Use an immutable load-time policy during hardware qualification.
+Keep Linux bridge notification paths unclaimed when disabled.
+The opt-in approach is based on the BE7000 bridge policy.
+
+--- a/drivers/net/ethernet/qualcomm/ppe/ppe_bridge.c
++++ b/drivers/net/ethernet/qualcomm/ppe/ppe_bridge.c
+@@ -17,6 +17,7 @@
+  * software ports (such as wireless interfaces) of the bridge.
+  */
+ 
++#include <linux/moduleparam.h>
+ #include <linux/etherdevice.h>
+ #include <linux/hashtable.h>
+ #include <linux/if_bridge.h>
+@@ -1526,6 +1527,14 @@
+ 	}
+ }
+ 
++/* Keep hardware L2 bridging opt-in during platform qualification.
++ * The policy is immutable while the driver is loaded.
++ */
++static bool bridge_offload;
++module_param(bridge_offload, bool, 0444);
++MODULE_PARM_DESC(bridge_offload,
++		 "Enable PPE hardware bridge offload (default off)");
++
+ static int ppe_bridge_netdev_event(struct notifier_block *nb,
+ 				   unsigned long event, void *ptr)
+ {
+@@ -1534,6 +1543,9 @@
+ 	struct net_device *dev = netdev_notifier_info_to_dev(ptr);
+ 	struct netdev_notifier_changeupper_info *info;
+ 	int ret = 0;
++
++	if (!bridge_offload)
++		return NOTIFY_DONE;
+ 
+ 	if (!edma_port_dev_check(dev))
+ 		return NOTIFY_DONE;
+@@ -1703,6 +1715,9 @@
+ 	struct net_device *dev = switchdev_notifier_info_to_dev(ptr);
+ 	int ret;
+ 
++	if (!bridge_offload)
++		return NOTIFY_DONE;
++
+ 	switch (event) {
+ 	case SWITCHDEV_FDB_ADD_TO_DEVICE:
+ 	case SWITCHDEV_FDB_DEL_TO_DEVICE:
+@@ -1778,6 +1793,9 @@
+ {
+ 	struct net_device *dev = switchdev_notifier_info_to_dev(ptr);
+ 	int ret;
++
++	if (!bridge_offload)
++		return NOTIFY_DONE;
+ 
+ 	switch (event) {
+ 	case SWITCHDEV_PORT_OBJ_ADD:

@@ -1,0 +1,40 @@
+Subject: net: ppe: bound TX availability by DMA sidecar ownership
+
+Do not reuse hardware-consumed descriptors while their DMA mappings
+remain owned by the completion path.
+
+--- a/drivers/net/ethernet/qualcomm/ppe/edma_tx.c
++++ b/drivers/net/ethernet/qualcomm/ppe/edma_tx.c
+@@ -687,7 +687,7 @@
+ 	struct ppe_device *ppe_dev = edma_ctx->ppe_dev;
+ 	u32 data = 0, avail = 0, hw_next_to_clean = 0;
+ 	struct regmap *regmap = ppe_dev->regmap;
+-	u32 reg;
++	u32 reg, index, available = 0;
+ 
+ 	reg = EDMA_BASE_OFFSET + EDMA_REG_TXDESC_CONS_IDX(txdesc_ring->id);
+ 	regmap_read(regmap, reg, &data);
+@@ -696,7 +696,22 @@
+ 	avail = EDMA_DESC_AVAIL_COUNT(hw_next_to_clean - 1,
+ 				      txdesc_ring->prod_idx, EDMA_TX_RING_SIZE);
+ 
+-	return avail;
++	/* A consumed hardware descriptor may still own a DMA mapping
++	 * until its completion has been processed. Only advertise
++	 * consecutive descriptors whose sidecars are also reusable.
++	 */
++	index = txdesc_ring->prod_idx;
++	while (available < avail) {
++		struct edma_tx_map *map = &txdesc_ring->maps[index];
++
++		if (smp_load_acquire(&map->type) != EDMA_TX_MAP_NONE)
++			break;
++
++		available++;
++		index = (index + 1) & EDMA_TX_RING_SIZE_MASK;
++	}
++
++	return available;
+ }
+ 
+ /**
