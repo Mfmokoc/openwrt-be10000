@@ -1,108 +1,184 @@
-![OpenWrt logo](include/logo.png)
+# XIAOMI BE10000 RC01
 
-OpenWrt Project is a Linux operating system targeting embedded devices. Instead
-of trying to create a single, static firmware, OpenWrt provides a fully
-writable filesystem with package management. This frees you from the
-application selection and configuration provided by the vendor and allows you
-to customize the device through the use of packages to suit any application.
-For developers, OpenWrt is the framework to build an application without having
-to build a complete firmware around it; for users this means the ability for
-full customization, to use the device in ways never envisioned.
+## OpenWrt 25.12.6 SNAPSHOT — Linux 6.18.64
 
-Sunshine!
+![OpenWrt](https://img.shields.io/badge/OpenWrt-25.12.6%20SNAPSHOT-blue)
+![Linux](https://img.shields.io/badge/Linux-6.18.64-blue)
+![Hardware](https://img.shields.io/badge/Hardware-BE10000%20RC01-orange)
+![Platform](https://img.shields.io/badge/Platform-IPQ9574-lightgrey)
+![Status](https://img.shields.io/badge/Status-Release%20Candidate-orange)
 
-## Download
+> [!WARNING]
+> **IMPORTANT — HARDWARE COMPATIBILITY**
+>
+> This firmware is intended exclusively for the
+> **XIAOMI BE10000 RC01** hardware revision.
+>
+> Other Xiaomi BE10000 hardware revisions may use a
+> different wireless hardware implementation.
+> Their Wi-Fi hardware is not supported or qualified
+> by this firmware.
+>
+> **Do not install this firmware on other hardware revisions.**
 
-Built firmware images are available for many architectures and come with a
-package selection to be used as WiFi home router. To quickly find a factory
-image usable to migrate from a vendor stock firmware to OpenWrt, try the
-*Firmware Selector*.
+## About the project
 
-* [OpenWrt Firmware Selector](https://firmware-selector.openwrt.org/)
+Unofficial firmware based on OpenWrt 25.12.6 SNAPSHOT
+with Linux kernel 6.18.64, developed specifically for
+the XIAOMI BE10000 RC01 router.
 
-If your device is supported, please follow the **Info** link to see install
-instructions or consult the support resources listed below.
+The project focuses on native hardware support,
+verified firmware installation, storage integrity,
+and safe A/B boot management without requiring UART.
 
-## 
+## Current firmware release
 
-An advanced user may require additional or specific package. (Toolchain, SDK, ...) For everything else than simple firmware download, try the wiki download page:
+| Property | Value |
+|---|---|
+| Supported hardware | XIAOMI BE10000 RC01 |
+| Firmware release | RC01 |
+| Firmware revision | r0-0efcf8f |
+| OpenWrt base | 25.12.6 SNAPSHOT |
+| Runtime distribution identifier | 25.12-SNAPSHOT |
+| Linux kernel | 6.18.64 |
+| SoC | Qualcomm IPQ9574 |
+| Wireless chipset | Qualcomm QCN9274 |
+| Target | qualcommbe/ipq95xx |
+| Architecture | AArch64 |
+| Release status | Hardware-tested release candidate |
 
-* [OpenWrt Wiki Download](https://openwrt.org/downloads)
+RC01 has passed software qualification, installation
+into an inactive firmware slot from OpenWrt, NAND
+readback verification, first boot, explicit boot
+confirmation, and short hardware acceptance tests.
 
-## Development
+This is a release candidate, not a fully qualified
+stable release.
 
-To build your own firmware you need a GNU/Linux, BSD or macOS system (case
-sensitive filesystem required). Cygwin is unsupported because of the lack of a
-case sensitive file system.
+[Download firmware and installation files](https://github.com/Mfmokoc/openwrt-be10000/releases)
 
-### Requirements
+## Project goals
 
-You need the following tools to compile OpenWrt, the package names vary between
-distributions. A complete list with distribution specific packages is found in
-the [Build System Setup](https://openwrt.org/docs/guide-developer/build-system/install-buildsystem)
-documentation.
+- OpenWrt 25.12.6 SNAPSHOT with Linux 6.18.
+- Native XIAOMI BE10000 RC01 hardware support.
+- Installation without requiring UART access.
+- Verified installation into the inactive firmware slot.
+- Preservation of the existing bootable firmware.
+- Explicit boot confirmation.
+- Automatic rollback support.
+- Managed OpenWrt sysupgrade.
+- Minimal dependency on third-party OpenWrt distributions.
 
-```
-binutils bzip2 diff find flex gawk gcc-6+ getopt grep install libc-dev libz-dev
-make4.1+ perl python3.7+ rsync subversion unzip which
-```
+## Hardware support and qualification
 
-### Quickstart
+| Component | Status |
+|---|---|
+| Qualcomm IPQ9574 platform | Operational |
+| SPI-NAND and UBI | Verified |
+| SquashFS and UBIFS overlay | Verified |
+| A/B installation from OpenWrt | Verified |
+| Full NAND readback | Verified |
+| Explicit boot confirmation | Verified |
+| Automatic rollback | Hardware qualification pending |
+| Installation directly from stock firmware | Hardware qualification pending |
+| Ethernet LAN and WAN | Operational |
+| PPE hardware flow offload | Previously demonstrated |
+| Ethernet upload performance | Further investigation required |
+| QCN9274 wireless support | Implemented; extended qualification pending |
+| Ethernet port LEDs | Implemented |
+| Front WAN traffic indication | Verified |
+| Decorative RGB lighting | Verified |
+| LuCI web interface | Included |
+| NFC management | Planned |
+| Extroot and additional rootfs | Qualification pending |
+| Managed sysupgrade | Current-release hardware qualification pending |
 
-1. Run `./scripts/feeds update -a` to obtain all the latest package definitions
-   defined in feeds.conf / feeds.conf.default
+Wireless interfaces are disabled by default on a
+fresh installation.
 
-2. Run `./scripts/feeds install -a` to install symlinks for all obtained
-   packages into package/feeds/
+The default LuCI language is English. Additional
+language packages are not bundled in RC01.
 
-3. Run `make menuconfig` to select your preferred configuration for the
-   toolchain, target system & firmware packages.
+## A/B installation
 
-4. Run `make` to build your firmware. This will download all sources, build the
-   cross-compile toolchain and then cross-compile the GNU/Linux kernel & all chosen
-   applications for your target system.
+The installer automatically determines the currently
+running firmware slot and selects the inactive slot
+as the installation target.
 
-### Related Repositories
+The installation procedure includes:
 
-The main repository uses multiple sub-repositories to manage packages of
-different categories. All packages are installed via the OpenWrt package
-manager called `opkg`. If you're looking to develop the web interface or port
-packages to OpenWrt, please find the fitting repository below.
+1. Device and partition layout validation.
+2. Installation kit integrity verification.
+3. NAND health validation.
+4. Persistent boot environment validation.
+5. Sealed firmware input verification.
+6. Installation into the inactive firmware slot.
+7. Full NAND readback and logical image comparison.
+8. Controlled boot environment activation.
+9. Separate reboot.
+10. Explicit confirmation of the newly booted firmware.
 
-* [LuCI Web Interface](https://github.com/openwrt/luci): Modern and modular
-  interface to control the device via a web browser.
+The installer does not reboot the router automatically.
 
-* [OpenWrt Packages](https://github.com/openwrt/packages): Community repository
-  of ported packages.
+Automatic rollback still requires dedicated hardware
+qualification.
 
-* [OpenWrt Routing](https://github.com/openwrt/routing): Packages specifically
-  focused on (mesh) routing.
+## Installation and recovery
 
-* [OpenWrt Video](https://github.com/openwrt/video): Packages specifically
-  focused on display servers and clients (Xorg and Wayland).
+Read the relevant documentation before installing
+or upgrading the firmware.
 
-## Support Information
+- [Installation from OpenWrt](docs/INSTALL-OPENWRT.md)
+- [Installation from stock firmware](docs/INSTALL-STOCK.md)
+- [OpenWrt sysupgrade](docs/SYSUPGRADE.md)
+- [Recovery and boot management](docs/RECOVERY.md)
 
-For a list of supported devices see the [OpenWrt Hardware Database](https://openwrt.org/supported_devices)
+Do not assume that a normal sysupgrade always writes
+to the inactive firmware slot.
 
-### Documentation
+## Firmware artifacts
 
-* [Quick Start Guide](https://openwrt.org/docs/guide-quick-start/start)
-* [User Guide](https://openwrt.org/docs/guide-user/start)
-* [Developer Documentation](https://openwrt.org/docs/guide-developer/start)
-* [Technical Reference](https://openwrt.org/docs/techref/start)
+| Artifact | Purpose |
+|---|---|
+| Installer TAR archive | Complete installation kit |
+| Factory UBI image | Firmware installation payload |
+| Sysupgrade image | OpenWrt firmware upgrade |
+| Initramfs FIT image | Development and diagnostics |
+| SHA256SUMS | Artifact integrity verification |
 
-### Support Community
+Always verify downloaded firmware against the published
+SHA256 checksums.
 
-* [Forum](https://forum.openwrt.org): For usage, projects, discussions and hardware advise.
-* [Support Chat](https://webchat.oftc.net/#openwrt): Channel `#openwrt` on **oftc.net**.
+## Building from source
 
-### Developer Community
+- [Build instructions](docs/BUILD.md)
+- [Source provenance](docs/SOURCE-PROVENANCE.md)
 
-* [Bug Reports](https://bugs.openwrt.org): Report bugs in OpenWrt
-* [Dev Mailing List](https://lists.openwrt.org/mailman/listinfo/openwrt-devel): Send patches
-* [Dev Chat](https://webchat.oftc.net/#openwrt-devel): Channel `#openwrt-devel` on **oftc.net**.
+## Documentation
+
+- [Hardware](docs/HARDWARE.md)
+- [Known issues](docs/KNOWN-ISSUES.md)
+- [Release notes](docs/RELEASE-NOTES.md)
+- [Changelog](CHANGELOG.md)
+- [Credits and acknowledgements](docs/CREDITS.md)
 
 ## License
 
-OpenWrt is licensed under GPL-2.0
+The OpenWrt source tree retains its original licensing
+and copyright notices. Individual components may be
+distributed under different licenses.
+
+See COPYING, LICENSES, and the applicable
+component-specific license notices.
+
+## Disclaimer
+
+This is an independent community project and is not
+affiliated with Xiaomi, Qualcomm, or the official
+OpenWrt project.
+
+Installing third-party firmware can result in loss of
+functionality or an unbootable device.
+
+Only use this firmware on the supported
+XIAOMI BE10000 RC01 hardware revision.

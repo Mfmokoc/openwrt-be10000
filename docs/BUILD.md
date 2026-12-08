@@ -1,0 +1,96 @@
+# XIAOMI BE10000 RC01 — Building from source
+
+Base: OpenWrt 25.12.6 SNAPSHOT
+Kernel: Linux 6.18.64
+
+## Build environment
+
+Use a supported Linux build environment and the standard
+OpenWrt build prerequisites.
+
+Refer to the official OpenWrt documentation:
+
+https://openwrt.org/docs/guide-developer/toolchain/start
+
+The qualified build was produced on Debian using an
+AArch64 OpenWrt toolchain.
+
+## Source and configuration
+
+Use the source revision documented in SOURCE-PROVENANCE.md.
+
+The target is qualcommbe/ipq95xx and the device profile
+is xiaomi_be10000.
+
+The RC01 build configuration and pinned feed revisions
+must be used to reproduce the package selection.
+
+## Build preparation
+
+1. Obtain the published source tree.
+2. Install the standard OpenWrt build dependencies.
+3. Review feeds.conf.default.
+4. Obtain and check out the feed revisions recorded
+   in configs/feeds.lock.
+5. Install the required feed packages.
+6. Apply the published RC01 build configuration.
+7. Run make defconfig and review the resulting selection.
+8. Download the required sources.
+9. Build using the standard OpenWrt build procedure.
+
+For example, after the source and feed configuration
+has been prepared:
+
+    make defconfig
+    make -j3 download
+    make -j3 V=s
+
+## Expected firmware outputs
+
+- openwrt-qualcommbe-ipq95xx-xiaomi_be10000-initramfs-uImage.itb
+- openwrt-qualcommbe-ipq95xx-xiaomi_be10000-squashfs-factory.ubi
+- openwrt-qualcommbe-ipq95xx-xiaomi_be10000-squashfs-sysupgrade.bin
+
+The output directory is bin/targets/qualcommbe/ipq95xx.
+
+## Important limitations
+
+Do not install an independently built image without
+appropriate image and hardware qualification.
+
+The published RC01 installation kit contains verified
+installation tools and the qualified factory image.
+
+A newly built firmware image must not be substituted
+into that kit without regenerating and validating
+its integrity manifest.
+
+Byte-for-byte build reproducibility has not yet
+been demonstrated.
+
+## Qualified configuration
+
+The complete RC01 build configuration is available at:
+
+[be10000-rc01.config](../configs/be10000-rc01.config)
+
+Its SHA256 is:
+
+    1bc1b1872c403ebb7bb6e2229b4a0ec9ae869166e2865013a254c822b6646972
+
+Copy this file to .config in the build tree before
+running make defconfig.
+
+## Recorded feed repositories
+
+| Feed | Repository |
+|---|---|
+| luci | https://git.openwrt.org/project/luci.git |
+| packages | https://git.openwrt.org/feed/packages.git |
+| routing | https://git.openwrt.org/feed/routing.git |
+| telephony | https://git.openwrt.org/feed/telephony.git |
+
+Use the exact revisions recorded in configs/feeds.lock.
+
+The four feed repositories had no tracked local
+modifications at the publication inventory checkpoint.
