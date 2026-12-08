@@ -203,6 +203,16 @@
 		reset-before-id-read;
 		nvmem-cells = <&aqr_fw>;
 		nvmem-cell-names = "firmware";
+
+		leds {
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			led@2 {
+				reg = <2>;
+				function = LED_FUNCTION_WAN;
+			};
+		};
 	};
 };
 

@@ -1,0 +1,11 @@
+#!/bin/sh
+
+[ "$INTERFACE" = wan ] || exit 0
+
+case "$ACTION" in
+	ifup|ifdown|ifupdate)
+		/usr/sbin/be10000-wan-led update >/dev/null 2>&1
+		;;
+esac
+
+exit 0

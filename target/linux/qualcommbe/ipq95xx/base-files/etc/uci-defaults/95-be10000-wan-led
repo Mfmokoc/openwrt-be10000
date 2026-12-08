@@ -1,0 +1,17 @@
+#!/bin/sh
+
+[ "$(cat /tmp/sysinfo/board_name 2>/dev/null)" = "xiaomi,be10000" ] ||
+	exit 0
+
+CRON=/etc/crontabs/root
+ENTRY='* * * * * /usr/sbin/be10000-wan-led update >/dev/null 2>&1'
+
+mkdir -p /etc/crontabs
+
+[ -e "$CRON" ] || touch "$CRON"
+
+if ! grep -Fqx "$ENTRY" "$CRON"; then
+	printf '%s\n' "$ENTRY" >> "$CRON"
+fi
+
+exit 0

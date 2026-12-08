@@ -1,0 +1,133 @@
+#!/bin/sh
+
+echo CHECK
+set -eu
+
+[ "$(cat /tmp/sysinfo/board_name 2>/dev/null)" = "xiaomi,be10000" ] ||
+	exit 0
+
+[ "$#" -eq 1 ] && [ "$1" = update ] || exit 2
+
+WHITE=/sys/class/leds/white:network
+AMBER=/sys/class/leds/amber:network
+
+for led in "$WHITE" "$AMBER"; do
+	[ -w "$led/brightness" ] || exit 1
+	[ -w "$led/trigger" ] || exit 1
+done
+
+exec 9>/tmp/be10000-wan-led.lock
+
+flock -n -x 9 || exit 0
+
+. /lib/functions/network.sh
+
+. /lib/functions.sh
+
+user_led_owned() {
+    local section="$1"
+    local sysfs
+
+    config_get sysfs "$section" sysfs
+
+    case " $managed_leds " in
+        *" $sysfs "*) user_owned=1 ;;
+    esac
+
+    return 0
+}
+
+has_user_led_config() {
+    local managed_leds="$1"
+    local user_owned=0
+
+    config_load system
+    config_foreach user_led_owned led
+
+    [ "$user_owned" = 1 ]
+}
+
+if has_user_led_config "white:network amber:network"; then
+    echo "WAN_LED_STATE=SKIPPED_USER_LED_CONFIG"
+    exit 0
+fi
+
+
+get_carrier() {
+	cat /sys/class/net/wan/carrier 2>/dev/null || printf '0\n'
+}
+
+set_led() {
+	local path="$1"
+	local value="$2"
+
+	if ! grep -Fq '[none]' "$path/trigger"; then
+		printf 'none\n' > "$path/trigger"
+	fi
+
+	if [ "$(cat "$path/brightness")" != "$value" ]; then
+		printf '%s\n' "$value" > "$path/brightness"
+	fi
+}
+
+set_state() {
+	case "$1" in
+		off)
+			set_led "$WHITE" 0
+			set_led "$AMBER" 0
+			;;
+		online)
+			set_led "$AMBER" 0
+			set_led "$WHITE" 1
+			;;
+		offline)
+			set_led "$WHITE" 0
+			set_led "$AMBER" 1
+			;;
+	esac
+}
+
+if [ "$(uci -q get system.@system[-1].leds_off || true)" = 1 ]; then
+    set_state off
+    exit 0
+fi
+
+if [ "$(get_carrier)" != 1 ]; then
+	set_state off
+	exit 0
+fi
+
+state=offline
+device=""
+
+network_flush_cache
+
+if network_is_up wan &&
+   network_get_device device wan &&
+   [ -n "$device" ]; then
+
+	for host in 1.1.1.1 8.8.8.8; do
+		if ping -4 -I "$device" -c 1 -W 2 "$host" \
+			>/dev/null 2>&1; then
+			state=online
+			break
+		fi
+	done
+fi
+
+if [ "$(get_carrier)" != 1 ]; then
+	state=off
+fi
+
+if [ "$(uci -q get system.@system[-1].leds_off || true)" = 1 ]; then
+    state=off
+fi
+
+if has_user_led_config "white:network amber:network"; then
+    echo "WAN_LED_STATE=SKIPPED_USER_LED_CONFIG"
+    exit 0
+fi
+
+set_state "$state"
+
+printf 'WAN_LED_STATE=%s\n' "$state"

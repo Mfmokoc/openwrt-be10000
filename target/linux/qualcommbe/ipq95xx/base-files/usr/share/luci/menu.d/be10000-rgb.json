@@ -1,0 +1,14 @@
+{
+	"admin/system/be10000-rgb": {
+		"title": "Ambient Lighting",
+		"order": 65,
+		"action": {
+			"type": "view",
+			"path": "system/be10000-rgb"
+		},
+		"depends": {
+			"acl": [ "be10000-rgb" ],
+			"uci": { "be10000_rgb": true }
+		}
+	}
+}

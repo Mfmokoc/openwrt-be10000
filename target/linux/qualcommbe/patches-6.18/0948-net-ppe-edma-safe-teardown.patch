@@ -1,0 +1,214 @@
+diff --git a/drivers/net/ethernet/qualcomm/ppe/edma.c b/drivers/net/ethernet/qualcomm/ppe/edma.c
+index b09e489..3726273 100644
+--- a/drivers/net/ethernet/qualcomm/ppe/edma.c
++++ b/drivers/net/ethernet/qualcomm/ppe/edma.c
+@@ -30,6 +30,14 @@
+ 
+ /* Global EDMA context. */
+ struct edma_context *edma_ctx;
++
++/* Do not reuse the controller after an unproven DMA stop. */
++static bool edma_dma_quarantined;
++
++bool edma_dma_is_quarantined(void)
++{
++	return READ_ONCE(edma_dma_quarantined);
++}
+ static char **edma_txcmpl_irq_name;
+ static char **edma_rxdesc_irq_name;
+ 
+@@ -758,6 +766,134 @@ reset_failed:
+ 	return ret;
+ }
+ 
++/*
++ * Final teardown only: software producers and NAPI must already be
++ * stopped. Never release DMA storage when hardware stop is unproven.
++ */
++static int edma_final_dma_stop(void)
++{
++	struct edma_hw_info *hw = edma_ctx->hw_info;
++	struct regmap *map = edma_ctx->ppe_dev->regmap;
++	u32 i, j, reg, val, prod, cons;
++	int ret;
++
++	ret = regmap_write(map, EDMA_BASE_OFFSET +
++			   EDMA_REG_PORT_CTRL_ADDR, 0);
++	if (ret)
++		return ret;
++
++	for (i = 0; i < hw->rx->num_rings; i++) {
++		u32 id = edma_ctx->rx_rings[i].ring_id;
++
++		ret = regmap_write(map, EDMA_BASE_OFFSET +
++				   EDMA_REG_RXDESC_DISABLE(id), 1);
++		if (ret)
++			return ret;
++
++		ret = regmap_read_poll_timeout(map, EDMA_BASE_OFFSET +
++					      EDMA_REG_RXDESC_DISABLE_DONE(id),
++					      val, val & 1, 100, 100000);
++		if (ret)
++			return ret;
++	}
++
++	for (i = 0; i < hw->rxfill->num_rings; i++) {
++		u32 id = edma_ctx->rxfill_rings[i].ring_id;
++
++		ret = regmap_write(map, EDMA_BASE_OFFSET +
++				   EDMA_REG_RXFILL_DISABLE(id), 1);
++		if (ret)
++			return ret;
++
++		ret = regmap_read_poll_timeout(map, EDMA_BASE_OFFSET +
++					      EDMA_REG_RXFILL_DISABLE_DONE(id),
++					      val, val & 1, 100, 100000);
++		if (ret)
++			return ret;
++	}
++
++	for (i = 0; i < hw->tx->num_rings; i++) {
++		reg = EDMA_BASE_OFFSET +
++		      EDMA_REG_TXDESC_CTRL(edma_ctx->tx_rings[i].id);
++
++		ret = regmap_update_bits(map, reg,
++					 EDMA_TXDESC_TX_ENABLE, 0);
++		if (ret)
++			return ret;
++
++		ret = regmap_read(map, reg, &val);
++		if (ret)
++			return ret;
++		if (val & EDMA_TXDESC_TX_ENABLE)
++			return -EBUSY;
++	}
++
++	/*
++	 * Follow the existing Direct Switch final writeback interval.
++	 * The delay alone is not evidence of DMA completion.
++	 */
++	usleep_range(5000, 6000);
++
++	for (i = 0; i < hw->tx->num_rings; i++) {
++		struct edma_txdesc_ring *ring = &edma_ctx->tx_rings[i];
++
++		ret = regmap_read(map, EDMA_BASE_OFFSET +
++				  EDMA_REG_TXDESC_PROD_IDX(ring->id), &prod);
++		if (ret)
++			return ret;
++
++		ret = regmap_read(map, EDMA_BASE_OFFSET +
++				  EDMA_REG_TXDESC_CONS_IDX(ring->id), &cons);
++		if (ret)
++			return ret;
++
++		if ((prod & EDMA_TXDESC_PROD_IDX_MASK) !=
++		    (cons & EDMA_TXDESC_CONS_IDX_MASK))
++			return -EBUSY;
++
++		if (ring->maps) {
++			for (j = 0; j < ring->count; j++)
++				if (READ_ONCE(ring->maps[j].type) !=
++				    EDMA_TX_MAP_NONE)
++					return -EBUSY;
++		}
++	}
++
++	for (i = 0; i < hw->txcmpl->num_rings; i++) {
++		u32 id = edma_ctx->txcmpl_rings[i].id;
++
++		ret = regmap_read(map, EDMA_BASE_OFFSET +
++				  EDMA_REG_TXCMPL_PROD_IDX(id), &prod);
++		if (ret)
++			return ret;
++
++		ret = regmap_read(map, EDMA_BASE_OFFSET +
++				  EDMA_REG_TXCMPL_CONS_IDX(id), &cons);
++		if (ret)
++			return ret;
++
++		if ((prod & EDMA_TXCMPL_PROD_IDX_MASK) !=
++		    (cons & EDMA_TXCMPL_PROD_IDX_MASK))
++			return -EBUSY;
++	}
++
++	return 0;
++}
++
++static bool edma_dma_release_allowed(void)
++{
++	int ret = edma_final_dma_stop();
++
++	if (!ret)
++		return true;
++
++	WRITE_ONCE(edma_dma_quarantined, true);
++	dev_err(edma_ctx->ppe_dev->dev,
++		"EDMA final stop failed (%d); DMA quarantined, reboot required\n",
++		ret);
++	return false;
++}
++
+ static int edma_hw_configure(void)
+ {
+ 	struct edma_hw_info *hw_info = edma_ctx->hw_info;
+@@ -898,6 +1034,8 @@ edma_port_enable_failed:
+ 	edma_cfg_rx_rings_disable();
+ 	edma_cfg_rx_napi_delete();
+ edma_cfg_rx_rings_failed:
++	if (!edma_dma_release_allowed())
++		goto edma_alloc_rings_failed;
+ 	edma_cfg_tx_rings_cleanup();
+ 	edma_cfg_rx_rings_cleanup();
+ edma_alloc_rings_failed:
+@@ -937,8 +1075,10 @@ static void edma_hw_destroy(void)
+ 
+ 	edma_quiesce();
+ 	edma_cfg_rx_napi_delete();
+-	edma_cfg_rx_rings_cleanup();
+-	edma_cfg_tx_rings_cleanup();
++	if (edma_dma_release_allowed()) {
++		edma_cfg_rx_rings_cleanup();
++		edma_cfg_tx_rings_cleanup();
++	}
+ 	free_netdev(edma_ctx->dummy_dev);
+ 	edma_ctx->dummy_dev = NULL;
+ 	kfree(edma_ctx->netdev_arr);
+@@ -1009,6 +1149,10 @@ int edma_setup(struct ppe_device *ppe_dev)
+ 	struct device *dev = ppe_dev->dev;
+ 	int ret;
+ 
++	if (edma_dma_is_quarantined())
++		return dev_err_probe(dev, -EBUSY,
++				     "EDMA DMA quarantined; reboot required\n");
++
+ 	edma_ctx = devm_kzalloc(dev, sizeof(*edma_ctx), GFP_KERNEL);
+ 	if (!edma_ctx)
+ 		return -ENOMEM;
+diff --git a/drivers/net/ethernet/qualcomm/ppe/edma.h b/drivers/net/ethernet/qualcomm/ppe/edma.h
+index 3b89ca4..08da06c 100644
+--- a/drivers/net/ethernet/qualcomm/ppe/edma.h
++++ b/drivers/net/ethernet/qualcomm/ppe/edma.h
+@@ -173,6 +173,7 @@ extern struct edma_context *edma_ctx;
+ 
+ int edma_err_stats_alloc(void);
+ void edma_err_stats_free(void);
++bool edma_dma_is_quarantined(void);
+ void edma_quiesce(void);
+ void edma_destroy(struct ppe_device *ppe_dev);
+ int edma_setup(struct ppe_device *ppe_dev);
+diff --git a/drivers/net/ethernet/qualcomm/ppe/ppe.c b/drivers/net/ethernet/qualcomm/ppe/ppe.c
+index 7d43147..7fcce63 100644
+--- a/drivers/net/ethernet/qualcomm/ppe/ppe.c
++++ b/drivers/net/ethernet/qualcomm/ppe/ppe.c
+@@ -211,6 +211,10 @@ static int qcom_ppe_probe(struct platform_device *pdev)
+ 	struct ppe_device *ppe_dev;
+ 	void __iomem *base;
+ 
++	if (edma_dma_is_quarantined())
++		return dev_err_probe(dev, -EBUSY,
++				     "EDMA DMA quarantined; reboot required\n");
++
+ 	/* EDMA descriptors and ring bases carry 32-bit DMA addresses. */
+ 	ret = dma_set_mask_and_coherent(dev, DMA_BIT_MASK(32));
+ 	if (ret)

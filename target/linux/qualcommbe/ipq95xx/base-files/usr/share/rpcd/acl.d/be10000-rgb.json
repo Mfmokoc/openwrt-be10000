@@ -1,0 +1,11 @@
+{
+	"be10000-rgb": {
+		"description": "Configure BE10000 ambient lighting",
+		"read": {
+			"uci": [ "be10000_rgb" ]
+		},
+		"write": {
+			"uci": [ "be10000_rgb" ]
+		}
+	}
+}

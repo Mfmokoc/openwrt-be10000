@@ -1,0 +1,5 @@
+config ambient 'settings'
+	option enabled '1'
+	option mode 'light'
+	option color '0525FF'
+	option brightness '100'

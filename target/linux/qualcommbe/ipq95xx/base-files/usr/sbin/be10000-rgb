@@ -1,0 +1,199 @@
+#!/bin/sh
+
+echo CHECK
+set -eu
+
+LED_BASE=/sys/class/leds
+
+fail() {
+	printf 'RGB_ERROR=%s\n' "$*" >&2
+	exit 1
+}
+
+[ "$(cat /tmp/sysinfo/board_name)" = "xiaomi,be10000" ] ||
+	fail "Unsupported board"
+
+[ "$#" -eq 1 ] || fail "Usage: be10000-rgb apply"
+
+[ "$1" = "apply" ] || fail "Unsupported command"
+
+exec 9>/tmp/be10000-rgb.lock
+flock -x 9
+
+. /lib/functions.sh
+
+user_led_owned() {
+    local section="$1"
+    local sysfs
+
+    config_get sysfs "$section" sysfs
+
+    case " $managed_leds " in
+        *" $sysfs "*) user_owned=1 ;;
+    esac
+
+    return 0
+}
+
+has_user_led_config() {
+    local managed_leds="$1"
+    local user_owned=0
+
+    config_load system
+    config_foreach user_led_owned led
+
+    [ "$user_owned" = 1 ]
+}
+
+if has_user_led_config     "red:ambient green:ambient blue:ambient"; then
+    echo "RGB_APPLY=SKIPPED_USER_LED_CONFIG"
+    exit 0
+fi
+
+enabled="$(uci -q get be10000_rgb.settings.enabled)"
+mode="$(uci -q get be10000_rgb.settings.mode)"
+color="$(uci -q get be10000_rgb.settings.color)"
+brightness="$(uci -q get be10000_rgb.settings.brightness)"
+
+if [ "$(uci -q get system.@system[-1].leds_off || true)" = 1 ]; then
+    enabled=0
+fi
+
+case "$enabled" in
+	0|1) ;;
+	*) fail "Invalid enabled value" ;;
+esac
+
+case "$mode" in
+	light|breath|cycle|rainbow|star) ;;
+	*) fail "Invalid mode" ;;
+esac
+
+case "$color" in
+	*[!0-9a-fA-F]*) fail "Invalid color" ;;
+esac
+
+[ "${#color}" -eq 6 ] || fail "Invalid color length"
+
+case "$brightness" in
+	''|*[!0-9]*) fail "Invalid brightness" ;;
+esac
+
+[ "${#brightness}" -le 3 ] || fail "Invalid brightness"
+
+brightness="$(printf '%s' "$brightness" | sed 's/^0*//')"
+brightness="${brightness:-0}"
+
+[ "$brightness" -le 100 ] || fail "Brightness exceeds 100"
+
+r=$((0x$(printf '%s' "$color" | cut -c1-2)))
+g=$((0x$(printf '%s' "$color" | cut -c3-4)))
+b=$((0x$(printf '%s' "$color" | cut -c5-6)))
+
+r=$((r * brightness / 100))
+g=$((g * brightness / 100))
+b=$((b * brightness / 100))
+peak=$((255 * brightness / 100))
+
+for channel in red green blue; do
+	path="$LED_BASE/$channel:ambient"
+
+	[ -w "$path/brightness" ] ||
+		fail "Missing LED: $channel"
+
+	[ -w "$path/trigger" ] ||
+		fail "Missing trigger: $channel"
+
+	[ "$(cat "$path/max_brightness")" = 255 ] ||
+		fail "Unexpected brightness range"
+
+	if [ "$enabled" = 1 ] &&
+	   [ "$mode" != light ] &&
+	   [ "$brightness" -gt 0 ]; then
+		tr '[]' '  ' < "$path/trigger" |
+			grep -qw pattern ||
+			fail "Pattern trigger unavailable"
+	fi
+done
+
+
+all_off() {
+	local channel path
+
+	for channel in red green blue; do
+		path="$LED_BASE/$channel:ambient"
+		printf 'none\n' > "$path/trigger" || return 1
+		printf '0\n' > "$path/brightness" || return 1
+	done
+}
+
+cleanup() {
+	local rc=$?
+
+	trap - EXIT
+
+	if [ "$rc" -ne 0 ]; then
+		all_off || true
+	fi
+
+	exit "$rc"
+}
+
+trap cleanup EXIT
+
+all_off
+
+if [ "$enabled" = 0 ] || [ "$brightness" -eq 0 ]; then
+	echo "RGB_APPLY=PASS"
+	echo "RGB_MODE=off"
+	exit 0
+fi
+
+set_static() {
+	printf '%s\n' "$2" > "$LED_BASE/$1:ambient/brightness"
+}
+
+set_pattern() {
+	local path="$LED_BASE/$1:ambient"
+
+	printf 'pattern\n' > "$path/trigger"
+
+	[ -w "$path/pattern" ] || return 1
+	[ -w "$path/repeat" ] || return 1
+
+	printf '%s\n' '-1' > "$path/repeat"
+	printf '%s\n' "$2" > "$path/pattern"
+}
+
+case "$mode" in
+	light)
+		set_static red "$r"
+		set_static green "$g"
+		set_static blue "$b"
+		;;
+	breath)
+		set_pattern red "$r 2000 0 2000"
+		set_pattern green "$g 2000 0 2000"
+		set_pattern blue "$b 2000 0 2000"
+		;;
+	star)
+		set_pattern red "$r 400 $r 0 0 600 0 0"
+		set_pattern green "$g 400 $g 0 0 600 0 0"
+		set_pattern blue "$b 400 $b 0 0 600 0 0"
+		;;
+	cycle)
+		set_pattern red "$peak 1000 $peak 0 0 1000 0 0 0 1000 0 0"
+		set_pattern green "0 1000 0 0 $peak 1000 $peak 0 0 1000 0 0"
+		set_pattern blue "0 1000 0 0 0 1000 0 0 $peak 1000 $peak 0"
+		;;
+	rainbow)
+		set_pattern red "$peak 2000 0 2000 0 2000"
+		set_pattern green "0 2000 $peak 2000 0 2000"
+		set_pattern blue "0 2000 0 2000 $peak 2000"
+		;;
+esac
+
+echo "RGB_APPLY=PASS"
+echo "RGB_MODE=$mode"
+echo "RGB_COLOR=$color"
+echo "RGB_BRIGHTNESS=$brightness"

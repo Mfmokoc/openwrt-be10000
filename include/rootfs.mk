@@ -123,5 +123,12 @@ define prepare_rootfs
 		$(1)/var/lock/*.lock
 	$(call clean_ipkg,$(1))
 	$(call mklibs,$(1))
+	# BE10000 factory LuCI language
+	$(if $(and $(filter y,$(CONFIG_TARGET_qualcommbe_ipq95xx_DEVICE_xiaomi_be10000)),$(filter-out y,$(CONFIG_TARGET_MULTI_PROFILE)n),$(filter y,$(CONFIG_PACKAGE_luci-base))),\
+		if [ "$(CONFIG_TARGET_MULTI_PROFILE)" != "y" ]; then \
+			test -f "$(1)/etc/config/luci" && \
+			sed -i -E 's/^([[:space:]]*option[[:space:]]+lang[[:space:]]+).*/\1en/' "$(1)/etc/config/luci" && \
+			grep -Eq '^[[:space:]]*option[[:space:]]+lang[[:space:]]+en[[:space:]]*$$' "$(1)/etc/config/luci"; \
+		fi)
 	$(if $(SOURCE_DATE_EPOCH),find $(1)/ -mindepth 1 -execdir touch -hcd "@$(SOURCE_DATE_EPOCH)" "{}" +)
 endef

@@ -1,0 +1,18 @@
+#!/bin/sh /etc/rc.common
+
+START=96
+
+start() {
+	[ "$(cat /tmp/sysinfo/board_name 2>/dev/null)" = "xiaomi,be10000" ] ||
+		return 0
+
+	if ! /usr/sbin/be10000-rgb apply; then
+		logger -t be10000-rgb "Unable to apply ambient lighting configuration"
+	fi
+
+	return 0
+}
+
+reload() {
+	start
+}
