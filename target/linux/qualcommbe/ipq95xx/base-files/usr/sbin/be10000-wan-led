@@ -1,7 +1,7 @@
 #!/bin/sh
 
 echo CHECK
-set -eu
+set -e
 
 [ "$(cat /tmp/sysinfo/board_name 2>/dev/null)" = "xiaomi,be10000" ] ||
 	exit 0
@@ -70,6 +70,40 @@ set_led() {
 	fi
 }
 
+set_online_led() {
+	if ! grep -Fq '[netdev]' "$WHITE/trigger"; then
+		printf 'netdev\n' > "$WHITE/trigger" || return 1
+	fi
+
+	for field in device_name interval link tx rx; do
+		[ -w "$WHITE/$field" ] || return 1
+	done
+
+	if [ "$(cat "$WHITE/device_name")" != wan ]; then
+		printf 'wan\n' > "$WHITE/device_name" || return 1
+	fi
+
+	if [ "$(cat "$WHITE/interval")" != 50 ]; then
+		printf '50\n' > "$WHITE/interval" || return 1
+	fi
+
+	for field in link tx rx; do
+		if [ "$(cat "$WHITE/$field")" != 1 ]; then
+			printf '1\n' > "$WHITE/$field" || return 1
+		fi
+	done
+
+	grep -Fq '[netdev]' "$WHITE/trigger" || return 1
+	[ "$(cat "$WHITE/device_name")" = wan ] || return 1
+	[ "$(cat "$WHITE/interval")" = 50 ] || return 1
+
+	for field in link tx rx; do
+		[ "$(cat "$WHITE/$field")" = 1 ] || return 1
+	done
+
+	return 0
+}
+
 set_state() {
 	case "$1" in
 		off)
@@ -78,7 +112,11 @@ set_state() {
 			;;
 		online)
 			set_led "$AMBER" 0
-			set_led "$WHITE" 1
+			if ! set_online_led; then
+				set_led "$WHITE" 1
+				echo "WAN_LED_ACTIVITY=FALLBACK" >&2
+				return 1
+			fi
 			;;
 		offline)
 			set_led "$WHITE" 0
