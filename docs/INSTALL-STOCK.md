@@ -27,15 +27,15 @@ The installer does not reboot the router.
 
 ## Installation kit
 
-BE10000-RC02-r0-72519dab-installer.tar
+BE10000-RC02-r0-31149fe5-installer.tar
 
 Trusted archive SHA256:
 
-cea5a17408189acb7e4c3f28288aa28d68c0c3ffd4288883da948d1e282cbcd5
+a710a7214474191abc74b0d7a4f92c8a8cf64b9d75b160e8325c6ec7ef14b1a4
 
 Trusted SHA256SUMS SHA256:
 
-5313d54878ba3566552d5c4c0f854b0ef810a1c2dd89fec9746ce18f1df421b1
+4f7e1e1d42339d2205a91f267422398d78ec427fd162c152dc46ac026893a132
 
 Obtain these expected checksums from a trusted source
 independent of the transferred archive.
@@ -83,12 +83,13 @@ confirmation of the expected boot target.
 
 ## First boot
 
-Verify the firmware revision, kernel, active slot,
-network connectivity and boottrial status.
+RC02 automatically confirms a healthy firmware boot.
+No manual boot confirmation command is required.
 
-Confirm the new firmware only after successful validation.
+Optional diagnostics:
 
-Do not confirm an unhealthy or partially booted system.
+    cat /etc/openwrt_release
+    /usr/sbin/be10000-bootconfirm status
 
 ## Hardware qualification status
 
@@ -98,7 +99,7 @@ This procedure remains experimental.
 
 ## RC02 qualification notice
 
-The final r0-72519dab installer archive has passed
+The final r0-31149fe5 installer archive has passed
 software integrity verification.
 
 Final hardware acceptance is pending.

@@ -1,4 +1,4 @@
-# RC02 — r0-72519dab
+# RC02 — r0-31149fe5
 
 Supported hardware: Xiaomi BE10000 RC01.
 
@@ -8,6 +8,7 @@ Supported hardware: Xiaomi BE10000 RC01.
 - Retained Linux kernel 6.18.64.
 - Updated wireless backports to 6.18.67.
 - Restored native NAND sysupgrade.
+- Automatic A/B boot confirmation after late-boot health checks.
 - Updated firmware slot activation policy.
 - Added Extroot configuration preservation.
 - Added Diskman and storage utilities.

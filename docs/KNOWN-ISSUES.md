@@ -9,7 +9,7 @@ hardware revision identifier.
 
 ## Qualification
 
-The final r0-72519dab build has passed image,
+The final r0-31149fe5 build has passed image,
 package, installer and source integrity checks.
 
 Final hardware qualification is pending.

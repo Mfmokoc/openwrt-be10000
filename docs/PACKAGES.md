@@ -1,6 +1,6 @@
 # BE10000 package repository
 
-Firmware revision: r0-72519dab
+Firmware revision: r0-31149fe5
 Architecture: aarch64_cortex-a53
 Linux: 6.18.64
 
@@ -9,7 +9,7 @@ e071158f49288ef5b21e31d203c75065
 
 ## Repository
 
-https://mfmokoc.github.io/openwrt-be10000-packages/releases/r0-72519dab/
+https://mfmokoc.github.io/openwrt-be10000-packages/releases/r0-31149fe5/
 
 The repository contains 248 APK packages, including
 92 kernel module packages and four signed indexes.

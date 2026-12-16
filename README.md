@@ -19,7 +19,7 @@ router, based on the OpenWrt 25.12 branch.
 |---|---|
 | Hardware revision | RC01 |
 | Firmware release | RC02 |
-| Firmware revision | r0-72519dab |
+| Firmware revision | r0-31149fe5 |
 | Upstream baseline | v25.12.6 |
 | Upstream update | 2026-12-12 |
 | Runtime version | 25.12-SNAPSHOT |
@@ -34,7 +34,7 @@ router, based on the OpenWrt 25.12 branch.
 
 - Verified inactive-slot firmware installer.
 - NAND readback and integrity verification.
-- Explicit A/B boot confirmation.
+- Automatic A/B boot confirmation after boot health checks.
 - Native OpenWrt NAND sysupgrade.
 - Preservation of Extroot configuration.
 - LuCI Mount Points and Diskman.
@@ -49,18 +49,50 @@ router, based on the OpenWrt 25.12 branch.
 Wireless interfaces are disabled by default.
 English is the default LuCI language.
 
+## Installation architecture
+
+This project adapts the Xiaomi dual-slot boot architecture
+to OpenWrt.
+
+RC01 introduced a project-specific A/B installer and a
+managed sysupgrade implementation. The installer writes
+the inactive firmware slot, verifies the complete NAND
+readback and preserves the previously running firmware.
+
+RC02 retains the verified A/B factory installer but restores
+the native OpenWrt NAND sysupgrade framework with
+device-specific BE10000 integration.
+
+The two installation paths are different:
+
+| Operation | Destination |
+|---|---|
+| Factory installation using the project installer | Inactive slot |
+| Native OpenWrt sysupgrade | Currently running slot |
+
+The factory installer does not reboot the router automatically.
+
+RC01 required explicit manual boot confirmation.
+RC02 implements automatic confirmation after late-boot
+health checks. Users should not need to execute a boot
+confirmation command after installation or sysupgrade.
+
+The previous bootable firmware is retained as a fallback.
+See the installation and recovery instructions for
+qualification limitations.
+
+The factory UBI image is an installation payload, not a
+standard sysupgrade image. Do not interchange these files.
+
 ## Qualification status
 
-The final firmware build has passed software
-integrity, installer packaging and repository checks.
+Previous RC02 builds demonstrated inactive-slot installation,
+NAND readback verification, native sysupgrade, Ethernet,
+hardware flow offload and three-radio wireless operation.
 
-Hardware testing of preceding RC02 builds demonstrated
-inactive-slot installation, explicit boot confirmation,
-native sysupgrade, Ethernet connectivity, hardware
-flow offload and three-radio wireless operation.
-
-Final hardware qualification of r0-72519dab remains
-pending.
+Automatic boot confirmation has passed 38 regression tests.
+Hardware qualification of the updated implementation
+is pending.
 
 See the known issues before installing.
 

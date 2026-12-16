@@ -2,7 +2,7 @@
 
 Firmware: OpenWrt 25.12 SNAPSHOT
 Kernel: Linux 6.18.64
-Release: RC02 / r0-72519dab
+Release: RC02 / r0-31149fe5
 
 > [!WARNING]
 > Only the XIAOMI BE10000 RC01 hardware revision is
@@ -29,15 +29,15 @@ builds has not been established.
 
 ## Installation kit
 
-Use BE10000-RC02-r0-72519dab-installer.tar.
+Use BE10000-RC02-r0-31149fe5-installer.tar.
 
 Expected archive SHA256:
 
-    cea5a17408189acb7e4c3f28288aa28d68c0c3ffd4288883da948d1e282cbcd5
+    a710a7214474191abc74b0d7a4f92c8a8cf64b9d75b160e8325c6ec7ef14b1a4
 
 Expected SHA256 of the installation manifest:
 
-    5313d54878ba3566552d5c4c0f854b0ef810a1c2dd89fec9746ce18f1df421b1
+    4f7e1e1d42339d2205a91f267422398d78ec427fd162c152dc46ac026893a132
 
 Verify the archive before extraction. Extract the
 seven expected kit files into a private temporary
@@ -82,38 +82,30 @@ image, and performs controlled boot activation.
 Do not reboot if any validation or transaction fails.
 Do not automatically retry a failed write.
 
-## Reboot and confirmation
+## Reboot and automatic confirmation
 
-After successful installation, review the complete
-transaction log and verify the resulting boot flags.
+After successful installation, review the installer
+result and boot flags, then reboot the router.
 
-Reboot is a separate operation.
+    reboot
 
-After SSH becomes available, verify the expected
-firmware revision, active slot, storage health,
-and basic network operation.
+RC02 automatically confirms a healthy firmware boot
+after late-boot health checks.
 
-The firmware uses a 600-second boot trial deadline.
-Do not spend the trial period on extended diagnostics.
+No manual boot confirmation command is required.
 
-Use the built-in boot confirmation interface:
+Optional read-only diagnostics:
 
     /usr/sbin/be10000-bootconfirm status
-    /usr/sbin/be10000-bootconfirm check
 
-Confirm only after verifying the expected new firmware
-and successful basic system operation:
+The expected final state is boot_state=confirmed.
 
-    /usr/sbin/be10000-bootconfirm confirm
-    /usr/sbin/be10000-bootconfirm status
-
-Automatic rollback is implemented but has not yet
-been independently qualified on hardware.
-
+The boot trial deadline is 600 seconds. Automatic
+rollback remains subject to its safety conditions.
 
 ## RC02 qualification notice
 
-The final r0-72519dab installer archive has passed
+The final r0-31149fe5 installer archive has passed
 software integrity verification.
 
 Final hardware acceptance is pending.

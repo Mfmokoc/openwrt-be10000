@@ -2,7 +2,7 @@
 
 Supported hardware: Xiaomi BE10000 RC01 only.
 
-Firmware revision: r0-72519dab
+Firmware revision: r0-31149fe5
 Linux: 6.18.64
 
 ## Upgrade image
@@ -11,7 +11,7 @@ openwrt-qualcommbe-ipq95xx-xiaomi_be10000-squashfs-sysupgrade.bin
 
 SHA256:
 
-92e1cf90aabc333b5b2ae9bf62459f99bae1585e200c1864d71a8867bfcc4829
+8ba2df9cac2c34cbaea70df381eec6f1a655b840bb24c223acb64717b53e4cf9
 
 ## Upgrade architecture
 
@@ -61,7 +61,7 @@ migration is performed.
 Native sysupgrade with preserved settings was
 demonstrated on r0-f8275304.
 
-The final r0-72519dab Extroot integration has not yet
+The final r0-31149fe5 Extroot integration has not yet
 completed hardware qualification.
 
 Do not perform an upgrade with active Extroot until
@@ -70,5 +70,5 @@ the corresponding hardware qualification is completed.
 Never use force to bypass unresolved boot or storage
 safety failures.
 
-Confirm a trial boot only after checking firmware
-identity, active slot, storage and network health.
+RC02 automatically confirms a healthy trial boot.
+No manual boot confirmation command is required.

@@ -1,11 +1,12 @@
 # Xiaomi BE10000 — Changelog
 
-## RC02 — r0-72519dab
+## RC02 — r0-31149fe5
 
 - Updated OpenWrt 25.12 upstream baseline.
 - Retained Linux 6.18.64.
 - Updated wireless backports to 6.18.67.
 - Restored native NAND sysupgrade.
+- Automatic A/B boot confirmation after late-boot health checks.
 - Updated A/B activation policy.
 - Added Extroot configuration preservation.
 - Added Diskman and storage management packages.

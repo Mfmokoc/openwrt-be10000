@@ -1,16 +1,16 @@
 # RC02 public source identity
 
 Development source:
-72519dab31116a102887b38b1ec4875abd43a492
+31149fe54c8c99ade7a1022c9ced481c47956968
 
 Equivalent public source:
-81ac52d6dcf1041e935c4dc7d44265e199ea141a
+a58b6f58f67b6048636d9ef1f1960e239d2e0ff4
 
 Identical Git source tree:
-ecd544879c87ac65ec5049906b530712408918ec
+b797fff58e1e5ce5802c07d433aa6aba252ea489
 
 Firmware build revision:
-r0-72519dab
+r0-31149fe5
 
 The public source commit imports the exact development
 source tree while preserving the previous public
