@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 #
 # Xiaomi BE10000 manual boot confirmation.
-# Never confirm a trial boot automatically.
+# Manual diagnostic interface for boot confirmation.
 
 . /lib/functions/be10000-ab.sh || exit 1
 
