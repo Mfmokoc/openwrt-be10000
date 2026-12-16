@@ -213,9 +213,9 @@ nand_upgrade_prepare_ubi() {
 	[ "$data_ubivol" ] && { nand_remove_ubiblock $data_ubivol || return 1; }
 
 	# kill volumes
-	[ "$kern_ubivol" ] && ubirmvol /dev/$kern_ubidev -N "$CI_KERNPART" || :
-	[ "$root_ubivol" ] && ubirmvol /dev/$root_ubidev -N "$CI_ROOTPART" || :
-	[ "$data_ubivol" ] && ubirmvol /dev/$data_ubidev -N rootfs_data || :
+	[ "$kern_ubivol" ] && { ubirmvol /dev/$kern_ubidev -N "$CI_KERNPART" || return 1; }
+	[ "$root_ubivol" ] && { ubirmvol /dev/$root_ubidev -N "$CI_ROOTPART" || return 1; }
+	[ "$data_ubivol" ] && { ubirmvol /dev/$data_ubidev -N rootfs_data || return 1; }
 
 	# create provisioning vol
 	if [ "${UPGRADE_OPT_ADD_PROVISIONING:-0}" -gt 0 ]; then
@@ -352,7 +352,7 @@ nand_upgrade_tar() {
 		local ubidev="$( nand_find_ubi "${CI_ROOT_UBIPART:-$CI_UBIPART}" )"
 		local root_ubivol="$( nand_find_volume $ubidev "$CI_ROOTPART" )"
 		$cmd < "$tar_file" | tar xOf - "$board_dir/root" | \
-			ubiupdatevol /dev/$root_ubivol -s "$rootfs_length" -
+			ubiupdatevol /dev/$root_ubivol -s "$rootfs_length" - || return 1
 	fi
 	if [ "$kernel_length" ]; then
 		if [ "$kernel_mtd" ]; then
@@ -368,7 +368,7 @@ nand_upgrade_tar() {
 			local ubidev="$( nand_find_ubi "${CI_KERN_UBIPART:-$CI_UBIPART}" )"
 			local kern_ubivol="$( nand_find_volume $ubidev "$CI_KERNPART" )"
 			$cmd < "$tar_file" | tar xOf - "$board_dir/kernel" | \
-				ubiupdatevol /dev/$kern_ubivol -s "$kernel_length" -
+				ubiupdatevol /dev/$kern_ubivol -s "$kernel_length" - || return 1
 		fi
 	fi
 

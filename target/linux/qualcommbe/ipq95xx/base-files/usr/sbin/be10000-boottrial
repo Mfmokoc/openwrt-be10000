@@ -62,6 +62,13 @@ trial_locked() (
             printf '%s\n' confirmed
             return 0
             ;;
+        rollback_recovery)
+            be10000_check_rollback_recovery_policy \
+                "$active" "$@" || return 1
+
+            printf '%s\n' rollback_recovery
+            return 0
+            ;;
         trial)
             ;;
         *)
@@ -112,6 +119,10 @@ trial_main() {
             case "$result" in
                 confirmed)
                     trial_log "confirmed boot; exiting"
+                    return 0
+                    ;;
+                rollback_recovery)
+                    trial_log "rollback recovery boot; exiting without reboot"
                     return 0
                     ;;
                 waiting)

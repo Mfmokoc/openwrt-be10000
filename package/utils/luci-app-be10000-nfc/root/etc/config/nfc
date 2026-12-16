@@ -1,0 +1,4 @@
+config nfc 'nfc'
+        option nfc_enable '0'
+        option nfc_mode 'wifi'
+        option nfc_security 'wpa2'

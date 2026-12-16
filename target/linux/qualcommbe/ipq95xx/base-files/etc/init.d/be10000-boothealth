@@ -15,7 +15,7 @@ boot() {
         logger -t be10000-boothealth "$result"
     else
         logger -t be10000-boothealth \
-            "counter refresh refused or failed; no automatic retry"
+            "boothealth transaction refused or failed; no automatic retry"
         return 1
     fi
 }

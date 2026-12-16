@@ -1,0 +1,27 @@
+#!/bin/sh /etc/rc.common
+# SPDX-License-Identifier: GPL-2.0-or-later
+
+umask 077
+
+START=95
+STOP=10
+USE_PROCD=1
+
+start_service() {
+    [ "$(board_name)" = "xiaomi,be10000" ] || return 0
+
+    procd_open_instance
+    procd_set_param command \
+        /usr/bin/ucode /usr/libexec/be10000-nfc.uc
+    procd_close_instance
+}
+
+
+reload_service() {
+    [ "$(board_name)" = "xiaomi,be10000" ] || return 0
+    /usr/bin/ucode /usr/libexec/be10000-nfc.uc
+}
+
+service_triggers() {
+    procd_add_reload_trigger nfc wireless
+}

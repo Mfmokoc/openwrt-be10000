@@ -32,14 +32,14 @@
  
  		rel_status = le32_get_bits(tx_status->info0,
  					   HAL_WBM_COMPL_TX_INFO0_TQM_RELEASE_REASON);
--		if (likely(rel_status < ARRAY_SIZE(ab->device_stats.tqm_rel_reason)))
+-		if (likely(rel_status < MAX_TQM_RELEASE_REASON))
 -			ab->device_stats.tqm_rel_reason[rel_status]++;
 -		else
 -			WARN_ON_ONCE(1);
 +		/* FW completions use a different payload. */
 +		if (buf_rel_source == HAL_WBM_REL_SRC_MODULE_TQM) {
 +			if (likely(rel_status <
-+				   ARRAY_SIZE(ab->device_stats.tqm_rel_reason)))
++				   MAX_TQM_RELEASE_REASON))
 +				ab->device_stats.tqm_rel_reason[rel_status]++;
 +			else
 +				WARN_ON_ONCE(1);

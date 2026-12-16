@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 #
 # Xiaomi BE10000 A/B boot state helpers.
-# Read-only functions. Never modify flash or environment.
+# Read-only validation and locked conditional ENV transactions.
 
 be10000_ab_error() {
     printf 'BE10000 A/B: %s\n' "$*" >&2
@@ -387,93 +387,36 @@ be10000_root_block_devnum() {
 }
 
 be10000_check_mount_layout() {
-    local mounts devnum
+    local mounts
 
     mounts="$(be10000_mountinfo)" || return 1
-    devnum="$(be10000_root_block_devnum)" || return 1
-
-    printf '%s\n' "$devnum" |
-        grep -qE '^[0-9]+:[0-9]+$' || return 1
 
     printf '%s\n' "$mounts" |
-        awk -v rootdev="$devnum" '
-
-        function hasopt(options, wanted,    a,n,i) {
-            n = split(options, a, ",")
-            for (i = 1; i <= n; i++)
-                if (a[i] == wanted)
-                    return 1
-            return 0
-        }
-
-        {
-            mp = $5
-
-            if (mp != "/" && mp != "/rom" && mp != "/overlay")
-                next
-
-            sep = 0
-
-            for (i = 7; i <= NF; i++) {
-                if ($i == "-") {
-                    sep = i
-                    break
-                }
-            }
-
-            if (!sep || NF < sep + 3) {
-                invalid = 1
-                next
-            }
-
-            fs = $(sep + 1)
-            src = $(sep + 2)
-            opts = $(sep + 3)
-
-            if ($4 != "/")
-                invalid = 1
-
-            if (mp == "/rom") {
-                rom++
-
-                if (fs != "squashfs" ||
-                    $3 != rootdev ||
-                    !hasopt($6, "ro"))
-                    invalid = 1
-            }
-
-            if (mp == "/overlay") {
-                overlay++
-
-                if (fs != "ubifs" ||
-                    (src != "/dev/ubi0_2" &&
-                     src != "ubi0:rootfs_data") ||
-                    !hasopt($6, "rw"))
-                    invalid = 1
-            }
-
-            if (mp == "/") {
+        awk '
+            $5 == "/" {
                 root++
 
-                if (fs != "overlay" ||
-                    src != "overlayfs:/overlay" ||
-                    !hasopt($6, "rw") ||
-                    !hasopt(opts, "lowerdir=/") ||
-                    !hasopt(opts, "upperdir=/overlay/upper") ||
-                    !hasopt(opts, "workdir=/overlay/work"))
+                for (sep = 7; sep <= NF && $sep != "-"; sep++);
+                if (sep + 3 > NF) {
                     invalid = 1
-            }
-        }
+                    next
+                }
 
-        END {
-            if (invalid ||
-                root != 1 ||
-                rom != 1 ||
-                overlay != 1)
-                exit 1
-        }
-    ' || {
-        be10000_ab_error "unexpected root mount topology"
+                if ($(sep + 1) ~ /^(tmpfs|ramfs|rootfs)$/ ||
+                    $(sep + 2) == "overlayfs:/tmp/root")
+                    invalid = 1
+
+                n = split($6, options, ",")
+                for (i = 1; i <= n; i++)
+                    if (options[i] == "rw")
+                        writable++
+            }
+            END {
+                if (invalid || root != 1 || writable != 1)
+                    exit 1
+            }
+        ' || {
+        be10000_ab_error "invalid writable root mount"
         return 1
     }
 }
@@ -627,6 +570,10 @@ be10000_classify_boot_state() {
                 printf '%s\n' pending
                 return 0
                 ;;
+            0:0)
+                printf '%s\n' rollback_recovery
+                return 0
+                ;;
         esac
     else
         if [ "$success" = "0" ] &&
@@ -723,6 +670,29 @@ be10000_read_boot_flags() {
         }
 
     be10000_parse_boot_flags "$raw"
+}
+
+# Recovery is not trial confirmation.
+# Accept only the observed first rollback counter pattern.
+# The same strict policy is applied symmetrically to both slots.
+
+be10000_check_rollback_recovery_policy() {
+    [ "$#" -eq 7 ] || return 1
+
+    local state
+
+    state="$(be10000_classify_boot_state \
+        "$1" "$2" "$3" "$4" "$5")" || return 1
+
+    [ "$state" = "rollback_recovery" ] || {
+        be10000_ab_error "recovery requires rollback state"
+        return 1
+    }
+
+    [ "$6:$7" = "1:1" ] || {
+        be10000_ab_error "unexpected rollback recovery counters"
+        return 1
+    }
 }
 
 # Strict DEV01 confirmation policy.
@@ -965,14 +935,16 @@ be10000_confirm_boot() {
     be10000_ab_locked be10000_confirm_locked
 }
 
-# Refresh the active boot counter after a healthy confirmed boot.
-# Never confirm a trial or change the inactive slot counter.
+# Refresh the active counter after a healthy confirmed boot,
+# or complete recovery of the previously successful slot.
+# Never confirm a trial automatically.
+# Reset both counters only for validated rollback recovery.
 # Called only while holding the BE10000 A/B lock.
 
 be10000_refresh_confirmed_locked() (
     local active flags state topology
     local boot last success ota tries1 tries2
-    local expected marker actual
+    local expected marker actual result
 
     set -f
     umask 077
@@ -1014,27 +986,30 @@ be10000_refresh_confirmed_locked() (
             return 0
             ;;
         confirmed)
+            case "$active:$tries1:$tries2" in
+                0:0:*|1:*:0)
+                    printf '%s\n' unchanged
+                    return 0
+                    ;;
+                0:1:*|1:*:1)
+                    ;;
+                *)
+                    be10000_ab_error "unexpected confirmed boot counter"
+                    return 1
+                    ;;
+            esac
+            ;;
+        rollback_recovery)
+            be10000_check_rollback_recovery_policy \
+                "$active" "$boot" "$last" "$success" "$ota" \
+                "$tries1" "$tries2" || return 1
             ;;
         *)
             return 1
             ;;
     esac
 
-    case "$active:$tries1:$tries2" in
-        0:0:*|1:*:0)
-            printf '%s\n' unchanged
-            return 0
-            ;;
-        0:1:*|1:*:1)
-            ;;
-        *)
-            be10000_ab_error "unexpected confirmed boot counter"
-            return 1
-            ;;
-    esac
-
-    # Initial implementation: verified internal NAND topology.
-    # External root modes require separate validation.
+    # Validate the boot slot independently of rootfs storage.
 
     topology="$(be10000_check_boot_topology)" || return 1
     [ "$topology" = "$active" ] || return 1
@@ -1045,7 +1020,21 @@ be10000_refresh_confirmed_locked() (
     pidof netifd >/dev/null || return 1
     pidof ubusd >/dev/null || return 1
 
-    case "$active" in
+    result=refreshed
+
+    if [ "$state" = "rollback_recovery" ]; then
+        expected="$active $active 1 0 0 0"
+        result=recovered
+
+        set -- \
+            flag_boot_rootfs "$boot" "$boot" \
+            flag_last_success "$last" "$last" \
+            flag_boot_success "$success" 1 \
+            flag_ota_reboot "$ota" "$ota" \
+            flag_try_sys1_failed "$tries1" 0 \
+            flag_try_sys2_failed "$tries2" 0
+    else
+        case "$active" in
         0)
             expected="$boot $last $success $ota 0 $tries2"
 
@@ -1071,31 +1060,32 @@ be10000_refresh_confirmed_locked() (
         *)
             return 1
             ;;
-    esac
+        esac
+    fi
 
     marker="$(be10000_storage_marker_path)" || return 1
     [ -n "$marker" ] || return 1
 
     (
         set -C
-        printf '%s\n' "counter refresh in progress" > "$marker"
+        printf '%s\n' "boothealth transaction in progress" > "$marker"
     ) || return 1
 
     if ! fw_setenv --strict-config --cas "$@"; then
-        be10000_ab_error "counter CAS failed; retry prohibited"
+        be10000_ab_error "boothealth CAS failed; retry prohibited"
         return 1
     fi
 
     actual="$(be10000_read_boot_flags)" || return 1
 
     [ "$actual" = "$expected" ] || {
-        be10000_ab_error "counter ENV readback mismatch"
+        be10000_ab_error "boothealth ENV readback mismatch"
         return 1
     }
 
     rm -f "$marker" || return 1
 
-    printf '%s\n' refreshed
+    printf '%s\n' "$result"
 )
 
 be10000_refresh_confirmed_boot() {

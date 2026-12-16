@@ -1,0 +1,10 @@
+Donor NFC read and write functionality enabled.
+Software adaptation completed.
+
+Hardware qualification pending:
+- Verify readable Capability Container and writable address range.
+- Verify Wi-Fi, manual Wi-Fi, text and URI records.
+- Verify configuration reload and disabled state.
+- Verify LuCI upgrade and package reinstall compatibility.
+- Review credential exposure through i2ctransfer arguments.
+- Preserve existing fan, RGB and wireless configuration.

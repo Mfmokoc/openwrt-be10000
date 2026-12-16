@@ -1,0 +1,16 @@
+VIKINGYFY:
+https://github.com/VIKINGYFY/immortalwrt.git
+20f5b27b2bf0c3314ba62914335fdf092bcd5dd4 feat: show wireless channel adjustment reasons in Router Tool
+
+QWRT:
+https://github.com/KaguraiYoRoy/be10000-qwrt-nfc.git
+06d3a628292e787962b05392d8a72726fe0ebfcb docs: add deployment instructions
+
+Original NFC attribution:
+#!/usr/bin/ucode
+// SPDX-License-Identifier: Apache-2.0
+// Adapted from zh8416's Xiaomi NFC support, immortalwrt PR #225 (cb01644).
+
+
+RC02 base:
+ce4abe5e84e84bab850c3e3f564c1583edd67bee

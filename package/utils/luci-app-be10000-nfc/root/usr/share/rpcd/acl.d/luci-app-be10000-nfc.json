@@ -1,0 +1,19 @@
+{
+    "luci-app-be10000-nfc": {
+        "description": "Configure Xiaomi BE10000 NFC",
+        "read": {
+            "uci": [ "nfc", "wireless" ],
+            "ubus": {
+                "file": [ "read" ]
+            },
+            "file": {
+                "/var/run/be10000-nfc.json": [ "read" ],
+                "/tmp/run/be10000-nfc.json": [ "read" ],
+                "/tmp/be10000-nfc.json": [ "read" ]
+            }
+        },
+        "write": {
+            "uci": [ "nfc" ]
+        }
+    }
+}

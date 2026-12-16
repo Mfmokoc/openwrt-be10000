@@ -48,7 +48,7 @@ endef
 # 1: destination file
 define FeedSourcesAppendAPK
 ( \
-  echo '%U/targets/%S/packages/packages.adb'; \
+  echo '$(if $(and $(filter qualcommbe,$(BOARD)),$(filter ipq95xx,$(SUBTARGET))),# )%U/targets/%S/packages/packages.adb'; \
   $(strip $(if $(CONFIG_PER_FEED_REPO), \
 	echo '%U/packages/%A/base/packages.adb'; \
 	$(if $(CONFIG_BUILDBOT), \

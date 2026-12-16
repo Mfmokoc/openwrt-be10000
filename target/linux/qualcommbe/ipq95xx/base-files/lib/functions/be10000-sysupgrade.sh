@@ -1839,6 +1839,7 @@ be10000_sysupgrade_original_safe_locked() (
 
 # Derive payload metadata directly from the private validated image.
 be10000_sysupgrade_alternate_locked() (
+    local restore_record
     local work mh token active target slot0 slot1 flags ih bh eh vh
     local active_mtd target_mtd archive ah kl rl kh rh size marker record
     [ "$#" -eq 3 ] || return 1
@@ -1862,6 +1863,44 @@ be10000_sysupgrade_alternate_locked() (
     esac
     archive=; ah=
     if [ "$bh" != NONE ]; then archive="$work/sysupgrade.tgz"; ah="$bh"; fi
+
+    # Prepare the actual restore archive before ENV or NAND changes.
+    # The original archive remains bound to BACKUP_SHA256.
+    if [ "$bh" != NONE ]; then
+        if ! restore_record="$(be10000_sysupgrade_prepare_restore_archive \
+            "$work" "$bh")"; then
+
+            be10000_install_check_write_marker_clear || return 1
+            be10000_sysupgrade_original_safe_locked "$active" "$slot0" "$slot1" "$flags" "$work" "$vh" "$eh" "$active_mtd" "$target_mtd" || return 1
+            be10000_sysupgrade_clear_reservation_locked alternate "$active" "$target" "$ih" "$token" >&2 || return 1
+            be10000_sysupgrade_emit_result_locked alternate prewrite-verified "$mh" "$token"
+            return $?
+        fi
+
+        archive="$(printf '%s\n' "$restore_record" | sed -n '1p')" ||
+            return 1
+
+        ah="$(printf '%s\n' "$restore_record" | sed -n '2p')" ||
+            return 1
+
+        [ "$(printf '%s\n' "$restore_record" | wc -l)" = 2 ] ||
+            return 1
+
+        case "$archive" in
+            "$work/sysupgrade.tgz"|"$work/restore.tgz") ;;
+            *) return 1 ;;
+        esac
+
+        printf '%s\n' "$ah" |
+            grep -qE '^[0-9a-f]{64}$' || return 1
+
+        [ -f "$archive" ] && [ ! -L "$archive" ] ||
+            return 1
+
+        [ "$(be10000_install_sha256 "$archive")" = "$ah" ] ||
+            return 1
+    fi
+
     # No destructive operation before this gate. A preparation failure may
     # authorize original boot only after a fresh physical proof.
     if ! be10000_sysupgrade_prepare_payloads "$work/sysupgrade.img" "$work" "$ih" >&2; then
@@ -2211,6 +2250,7 @@ be10000_sysupgrade_current_qualified_locked() {
 }
 
 be10000_sysupgrade_current_locked() (
+    local restore_record
     local work mh token active target fallback slot0 slot1
     local flags ih bh eh vh fh feh active_mtd fallback_mtd
     local archive ah kl rl kh rh size result fresh marker
@@ -2251,34 +2291,109 @@ be10000_sysupgrade_current_locked() (
         ah="$bh"
     fi
 
-    # Prepare and verify all payloads before changing ENV.
-    be10000_sysupgrade_prepare_payloads \
-        "$work/sysupgrade.img" "$work" "$ih" >&2 || return 1
 
-    size="$(stat -c '%s' "$work/payloads/kernel")" || return 1
+    # Prepare the actual restore archive before ENV or NAND changes.
+    # The original archive remains bound to BACKUP_SHA256.
+    if [ "$bh" != NONE ]; then
+        if ! restore_record="$(be10000_sysupgrade_prepare_restore_archive \
+            "$work" "$bh")"; then
+
+            be10000_sysupgrade_current_prewrite_recovery_locked \
+                "$work" "$mh" "$token"
+
+            return $?
+        fi
+
+        archive="$(printf '%s\n' "$restore_record" | sed -n '1p')" ||
+            return 1
+
+        ah="$(printf '%s\n' "$restore_record" | sed -n '2p')" ||
+            return 1
+
+        [ "$(printf '%s\n' "$restore_record" | wc -l)" = 2 ] ||
+            return 1
+
+        case "$archive" in
+            "$work/sysupgrade.tgz"|"$work/restore.tgz") ;;
+            *) return 1 ;;
+        esac
+
+        printf '%s\n' "$ah" |
+            grep -qE '^[0-9a-f]{64}$' || return 1
+
+        [ -f "$archive" ] && [ ! -L "$archive" ] ||
+            return 1
+
+        [ "$(be10000_install_sha256 "$archive")" = "$ah" ] ||
+            return 1
+    fi
+
+    # Prepare and verify all payloads before changing ENV.
+    if ! be10000_sysupgrade_prepare_payloads \
+        "$work/sysupgrade.img" "$work" "$ih" >&2; then
+
+        be10000_sysupgrade_current_prewrite_recovery_locked \
+            "$work" "$mh" "$token"
+
+        return $?
+    fi
+
+    size="$(stat -c '%s' "$work/payloads/kernel")" || {
+        be10000_sysupgrade_current_prewrite_recovery_locked \
+            "$work" "$mh" "$token"
+        return $?
+    }
     kl=$(((size + 126975) / 126976))
 
-    size="$(stat -c '%s' "$work/payloads/root")" || return 1
+    size="$(stat -c '%s' "$work/payloads/root")" || {
+        be10000_sysupgrade_current_prewrite_recovery_locked \
+            "$work" "$mh" "$token"
+        return $?
+    }
     rl=$(((size + 126975) / 126976))
 
-    kh="$(be10000_install_sha256 "$work/payloads/kernel")" || return 1
-    rh="$(be10000_install_sha256 "$work/payloads/root")" || return 1
+    kh="$(be10000_install_sha256 "$work/payloads/kernel")" || {
+        be10000_sysupgrade_current_prewrite_recovery_locked \
+            "$work" "$mh" "$token"
+        return $?
+    }
+    rh="$(be10000_install_sha256 "$work/payloads/root")" || {
+        be10000_sysupgrade_current_prewrite_recovery_locked \
+            "$work" "$mh" "$token"
+        return $?
+    }
 
     be10000_sysupgrade_check_inputs \
-        "$work" "$kl" "$rl" "$kh" "$rh" "$archive" "$ah" >&2 || return 1
+        "$work" "$kl" "$rl" "$kh" "$rh" "$archive" "$ah" >&2 || {
+        be10000_sysupgrade_current_prewrite_recovery_locked \
+            "$work" "$mh" "$token"
+        return $?
+    }
 
     be10000_sysupgrade_accept_context_locked \
         "$work" "$mh" "$token" >&2 || return 1
 
     result="$(be10000_sysupgrade_check_fallback_image_locked \
-        "$active" "$fallback" "$slot0" "$slot1" "$work")" || return 1
+        "$active" "$fallback" "$slot0" "$slot1" "$work")" || {
+        be10000_sysupgrade_current_prewrite_recovery_locked \
+            "$work" "$mh" "$token"
+        return $?
+    }
 
     printf '%s\n' "$result" >&2
 
-    fh="$(be10000_install_sha256 "$work/fallback-readback.bin")" || return 1
+    fh="$(be10000_install_sha256 "$work/fallback-readback.bin")" || {
+        be10000_sysupgrade_current_prewrite_recovery_locked \
+            "$work" "$mh" "$token"
+        return $?
+    }
 
     be10000_sysupgrade_recheck_fallback_media_locked \
-        "$fallback_mtd" "$fh" >&2 || return 1
+        "$fallback_mtd" "$fh" >&2 || {
+        be10000_sysupgrade_current_prewrite_recovery_locked \
+            "$work" "$mh" "$token"
+        return $?
+    }
 
     # Mandatory hardware gate before release or persistent changes.
     be10000_sysupgrade_current_qualified_locked || return 1
@@ -2472,4 +2587,210 @@ be10000_sysupgrade_recheck_released_env_locked() (
     be10000_install_check_inherited_lock >&2 || return 1
     be10000_install_cleanup_workspace "$fresh" >&2 || return 1
     trap - EXIT
+)
+
+# Current-slot recovery before persistent transaction changes.
+# Only callable from explicitly non-destructive transaction branches.
+# Never authorizes reboot after an uncertain storage release.
+be10000_sysupgrade_current_prewrite_recovery_locked() (
+    local work mh token active target slot0 slot1
+    local flags ih eh vh active_mtd fallback_mtd health
+
+    [ "$#" -eq 3 ] || return 1
+
+    work="$1"; mh="$2"; token="$3"
+
+    [ "${BE10000_MANAGED_UPGRADE:-0}" = 1 ] || return 1
+    [ "${UPGRADE_OPT_USE_CURR_PART:-0}" = 1 ] || return 1
+
+    be10000_sysupgrade_ramfs_mounts >&2 || return 1
+    be10000_sysupgrade_ramfs_result_fd || return 1
+    be10000_install_check_inherited_lock >&2 || return 1
+
+    be10000_install_check_markers || return 1
+    be10000_install_check_write_marker_clear || return 1
+
+    # Require successful release of the old storage tree.
+    awk '
+        $5=="/mnt" ||
+        index($5,"/mnt/")==1 ||
+        $5=="/overlay" ||
+        index($5,"/overlay/")==1 {bad=1}
+        END {exit bad+0}
+    ' /proc/self/mountinfo || return 1
+
+    . /lib/functions/be10000-swap-release.sh || return 1
+
+    [ "$(be10000_swap_count /proc/swaps)" = 0 ] || return 1
+
+    be10000_sysupgrade_accept_context_locked \
+        "$work" "$mh" "$token" >&2 || return 1
+
+    [ "$(be10000_sysupgrade_read_field \
+        "$work" context MODE)" = current ] || return 1
+
+    active="$(be10000_sysupgrade_read_field \
+        "$work" context ACTIVE)" || return 1
+
+    target="$(be10000_sysupgrade_read_field \
+        "$work" context TARGET)" || return 1
+
+    [ "$active" = "$target" ] || return 1
+
+    slot0="$(be10000_sysupgrade_read_field \
+        "$work" identity SLOT0_MTD)" || return 1
+
+    slot1="$(be10000_sysupgrade_read_field \
+        "$work" identity SLOT1_MTD)" || return 1
+
+    flags="$(be10000_sysupgrade_read_field \
+        "$work" identity BOOT_FLAGS)" || return 1
+
+    ih="$(be10000_sysupgrade_read_field \
+        "$work" context IMAGE_SHA256)" || return 1
+
+    eh="$(be10000_sysupgrade_read_field \
+        "$work" context ENV_SHA256)" || return 1
+
+    vh="$(be10000_sysupgrade_read_field \
+        "$work" context VERIFIER_SHA256)" || return 1
+
+    case "$active" in
+        0) active_mtd="$slot0"; fallback_mtd="$slot1" ;;
+        1) active_mtd="$slot1"; fallback_mtd="$slot0" ;;
+        *) return 1 ;;
+    esac
+
+    [ "$active_mtd" != "$fallback_mtd" ] || return 1
+
+    [ "$flags" = "$active $active 1 0 0 0" ] || return 1
+
+    be10000_install_check_physical_layout \
+        "$active_mtd" >&2 || return 1
+
+    be10000_install_check_physical_layout \
+        "$fallback_mtd" >&2 || return 1
+
+    health="$(be10000_install_nand_health \
+        "$active_mtd")" || return 1
+
+    be10000_install_check_nand_health \
+        "$health" "$health" >&2 || return 1
+
+    # Reuse the qualified UBI release procedure.
+    # A partial or uncertain release must remain HOLD.
+    be10000_sysupgrade_release_current_locked \
+        "$active" "$slot0" "$slot1" >&2 || return 1
+
+    be10000_sysupgrade_recheck_released_env_locked \
+        "$active" "$slot0" "$slot1" \
+        "$flags" "$work" "$vh" "$eh" >&2 || return 1
+
+    be10000_install_check_markers || return 1
+    be10000_install_check_write_marker_clear || return 1
+    be10000_install_check_inherited_lock >&2 || return 1
+
+    be10000_sysupgrade_clear_reservation_locked \
+        current "$active" "$target" "$ih" "$token" >&2 || return 1
+
+    echo "CURRENT_PREWRITE_RECOVERY=PASS" >&2
+
+    be10000_sysupgrade_emit_result_locked \
+        current prewrite-verified "$mh" "$token"
+)
+
+# Derive a restore archive from the immutable, context-bound backup.
+# Output consists of exactly two lines: archive path and SHA256.
+# Called before ENV activation or NAND modification.
+be10000_sysupgrade_prepare_restore_archive() (
+    local work expected archive result status digest actual count
+    local output
+
+    [ "$#" -eq 2 ] || return 1
+
+    work="$1"
+    expected="$2"
+
+    [ -d "$work" ] && [ ! -L "$work" ] || return 1
+
+    printf '%s\n' "$expected" |
+        grep -qE '^[0-9a-f]{64}$' || return 1
+
+    archive="$work/sysupgrade.tgz"
+
+    [ -f "$archive" ] && [ ! -L "$archive" ] || return 1
+
+    actual="$(sha256sum "$archive")" || return 1
+    [ "${actual%% *}" = "$expected" ] || return 1
+
+    . /lib/functions/be10000-extroot-fstab.sh || return 1
+    . /lib/functions/be10000-extroot-archive.sh || return 1
+
+    result="$(be10000_prepare_extroot_archive \
+        "$archive" "$work" "$expected")" || return 1
+
+    status="$(printf '%s\n' "$result" |
+        awk -F= '
+            $1=="ARCHIVE_TRANSFORMATION" {
+                print $2
+                n++
+            }
+            END {if(n!=1) exit 1}
+        ')" || return 1
+
+    digest="$(printf '%s\n' "$result" |
+        awk -F= '
+            $1=="RESTORE_SHA256" {
+                print $2
+                n++
+            }
+            END {if(n!=1) exit 1}
+        ')" || return 1
+
+    count="$(printf '%s\n' "$result" |
+        awk -F= '
+            $1=="EXTROOT_ENTRIES_DISABLED" {
+                print $2
+                n++
+            }
+            END {if(n!=1) exit 1}
+        ')" || return 1
+
+    case "$count" in
+        ''|*[!0-9]*) return 1 ;;
+    esac
+
+    printf '%s\n' "$digest" |
+        grep -qE '^[0-9a-f]{64}$' || return 1
+
+    case "$status" in
+        NOT_REQUIRED)
+            [ "$count" = 0 ] || return 1
+            [ "$digest" = "$expected" ] || return 1
+            [ ! -e "$work/restore.tgz" ] || return 1
+            [ ! -L "$work/restore.tgz" ] || return 1
+            output="$archive"
+            ;;
+        PREPARED)
+            [ "$count" -gt 0 ] || return 1
+            output="$work/restore.tgz"
+            [ -f "$output" ] && [ ! -L "$output" ] || return 1
+            ;;
+        *)
+            return 1
+            ;;
+    esac
+
+    actual="$(sha256sum "$archive")" || return 1
+    [ "${actual%% *}" = "$expected" ] || return 1
+
+    actual="$(sha256sum "$output")" || return 1
+    [ "${actual%% *}" = "$digest" ] || return 1
+
+    printf 'BE10000: archive transformation=%s\n' "$status" >&2
+    printf 'BE10000: extroot entries disabled=%s\n' "$count" >&2
+    printf 'BE10000: original backup SHA256=%s\n' "$expected" >&2
+    printf 'BE10000: restore backup SHA256=%s\n' "$digest" >&2
+
+    printf '%s\n%s\n' "$output" "$digest"
 )

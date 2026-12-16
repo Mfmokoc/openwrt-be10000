@@ -4,94 +4,9 @@
 
 include /lib/upgrade
 
-
-# Managed completion: platform owns the complete transaction.
-# PID1 owns the final reboot decision.
-managed_platform=0
-if type platform_managed_upgrade >/dev/null 2>&1; then
-        identity_rc=0
-        platform_managed_upgrade || identity_rc=$?
-        case "$identity_rc" in
-                0) managed_platform=1 ;;
-                1) managed_platform=0 ;;
-                *)
-                        v "Managed upgrade platform identity failure"
-                        exit 75
-                        ;;
-        esac
-fi
-
-if [ "${BE10000_MANAGED_UPGRADE:-0}" != "$managed_platform" ]; then
-        v "Managed upgrade mode mismatch"
-        exit 75
-fi
-
-if [ "$managed_platform" = 1 ] &&
-   [ "${UPGRADE_OPT_USE_CURR_PART:-0}" = 1 ]; then
-
-        cd / || exit 75
-
-        awk '
-            $5=="/" {
-                n++
-                for(i=7;i<=NF;i++)
-                    if($i=="-") {
-                        if($(i+1)!="tmpfs") bad=1
-                        break
-                    }
-            }
-            END {exit !(n==1 && !bad)}
-        ' /proc/self/mountinfo || exit 75
-
-        v "BE10000: RAMFS shell entered"
-
-        # Only the original internal boot filesystem.
-        # No recursive or forced unmount.
-
-        /bin/mount -o remount,ro /mnt || exit 75
-
-        if awk '$2=="/mnt/rom"{found=1}
-                END{exit !found}' /proc/mounts; then
-                /bin/umount /mnt/rom || exit 75
-        fi
-
-        /bin/umount /mnt || exit 75
-
-        if awk '$2=="/overlay"{found=1}
-                END{exit !found}' /proc/mounts; then
-                /bin/mount -o remount,ro /overlay || exit 75
-                /bin/umount /overlay || exit 75
-        fi
-
-        awk '
-            $5=="/mnt" ||
-            index($5,"/mnt/")==1 ||
-            $5=="/overlay" {bad=1}
-            END {exit bad}
-        ' /proc/self/mountinfo || exit 75
-
-        v "BE10000: old root release complete"
-fi
-
-if [ "$managed_platform" = 1 ]; then
-        v "Performing managed system upgrade..."
-        upgrade_rc=0
-        platform_do_upgrade "$IMAGE" || upgrade_rc=$?
-        [ "$upgrade_rc" != 75 ] || exit 75
-        if [ "$upgrade_rc" = 0 ]; then
-                v "Managed upgrade completed"
-                exit 0
-        fi
-
-        v "Managed upgrade stopped"
-        exit 1
-fi
-
 v "Performing system upgrade..."
 if type 'platform_do_upgrade' >/dev/null 2>/dev/null; then
-	upgrade_rc=0
-	platform_do_upgrade "$IMAGE" || upgrade_rc=$?
-	[ "$upgrade_rc" != 75 ] || exit 75
+	platform_do_upgrade "$IMAGE"
 else
 	default_do_upgrade "$IMAGE"
 fi

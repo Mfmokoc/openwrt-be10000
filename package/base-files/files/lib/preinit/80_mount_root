@@ -46,6 +46,19 @@ do_mount_root() {
 		missing_lines /tmp/group /etc/group >> /etc/group
 		missing_lines /tmp/shadow /etc/shadow >> /etc/shadow
 		rm /tmp/passwd /tmp/group /tmp/shadow
+		if [ -f /lib/functions/be10000-post-restore.sh ]; then
+			. /lib/functions/be10000-post-restore.sh
+			if ! be10000_post_restore; then
+				echo "BE10000: unsafe Extroot restore" >&2
+				if be10000_extroot_recovery; then
+					echo "BE10000: recovery fstab activated" >&2
+				else
+					touch /tmp/be10000-extroot-restore-failed
+					be10000_extroot_ram_recovery ||
+						echo "BE10000: CRITICAL fstab recovery failed" >&2
+				fi
+			fi
+		fi
 		# Prevent configuration corruption on a power loss
 		sync
 	}

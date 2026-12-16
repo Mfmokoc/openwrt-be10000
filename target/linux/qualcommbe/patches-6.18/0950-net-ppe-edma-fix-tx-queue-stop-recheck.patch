@@ -1,0 +1,36 @@
+Subject: [PATCH] net: ethernet: qualcomm: ppe: recheck TX availability after queue stop
+
+netif_txq_try_stop() requires a fresh descriptor availability
+expression evaluated after stopping the queue and executing
+the paired memory barrier.
+
+Passing a previously sampled value can miss a concurrent TX
+completion and leave the queue stopped despite available
+descriptors.
+
+Pass edma_tx_avail_desc() directly to the helper and remove
+the obsolete local variable. Preserve the existing queue
+threshold, DMA mapping lifetime and BQL accounting.
+
+diff --git a/drivers/net/ethernet/qualcomm/ppe/edma_port.c b/drivers/net/ethernet/qualcomm/ppe/edma_port.c
+--- a/drivers/net/ethernet/qualcomm/ppe/edma_port.c
++++ b/drivers/net/ethernet/qualcomm/ppe/edma_port.c
+@@ -220,7 +220,7 @@
+ 	enum edma_tx_gso_status result;
+ 	struct sk_buff *segs = NULL;
+ 	u8 cpu_id;
+-	u32 avail_desc, skbq;
++	u32 skbq;
+ 	int ret;
+ 
+ 	if (!skb || !dev)
+@@ -254,8 +254,7 @@
+ 				u64_stats_update_begin(&ring_stats->syncp);
+ 				++ring_stats->queue_stops;
+ 				u64_stats_update_end(&ring_stats->syncp);
+-				avail_desc = edma_tx_avail_desc(txdesc_ring);
+-				ret = netif_txq_try_stop(nq, avail_desc,
++				ret = netif_txq_try_stop(nq, edma_tx_avail_desc(txdesc_ring),
+ 							 EDMA_TX_TSO_SEG_MAX);
+ 				if (ret < 0) {
+ 					u64_stats_update_begin(&ring_stats->syncp);
