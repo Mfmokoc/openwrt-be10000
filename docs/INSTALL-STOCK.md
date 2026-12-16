@@ -31,7 +31,7 @@ BE10000-RC02-r0-31149fe5-installer.tar
 
 Trusted archive SHA256:
 
-a710a7214474191abc74b0d7a4f92c8a8cf64b9d75b160e8325c6ec7ef14b1a4
+2e2c38aeaab0d0120a7efea537260bb2a6cab9c8ca1cdfeff9242774589d1a81
 
 Trusted SHA256SUMS SHA256:
 
@@ -102,7 +102,8 @@ This procedure remains experimental.
 The final r0-31149fe5 installer archive has passed
 software integrity verification.
 
-Final hardware acceptance is pending.
+Direct installation from stock firmware remains
+experimental and has not been hardware-qualified.
 
 Do not install while external storage or swap is
 in active use. Any storage shutdown procedure must

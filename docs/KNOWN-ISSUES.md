@@ -12,7 +12,12 @@ hardware revision identifier.
 The final r0-31149fe5 build has passed image,
 package, installer and source integrity checks.
 
-Final hardware qualification is pending.
+The final firmware has passed hardware testing of
+inactive-slot factory installation, automatic boot
+confirmation and native current-slot sysupgrade.
+
+Hardware qualification is limited to the tested
+installation and upgrade scenarios.
 
 ## Ethernet
 
@@ -51,11 +56,15 @@ packages, libraries or package database state.
 
 ## Installation and rollback
 
-Inactive-slot installation and explicit confirmation
-were demonstrated on an earlier RC02 build.
+Inactive-slot installation and native current-slot
+sysupgrade were demonstrated on r0-31149fe5.
 
-Native current-slot sysupgrade was demonstrated
-on the preceding r0-f8275304 build.
+Both operations completed with automatic boot
+confirmation without manual user intervention.
+
+The original installer archive ownership was corrected
+after testing. All installer component contents remain
+identical to those used during hardware testing.
 
 Direct stock installation and automatic rollback
 still require dedicated hardware qualification.

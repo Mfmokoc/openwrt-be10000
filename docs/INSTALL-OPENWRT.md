@@ -27,60 +27,182 @@ builds has not been established.
 - Stable power.
 - No attached external storage during installation.
 
-## Installation kit
+## Factory installation via SSH
 
-Use BE10000-RC02-r0-31149fe5-installer.tar.
+This procedure installs the factory UBI image into
+the inactive firmware slot without overwriting the
+currently running firmware slot.
+
+Do not use the factory UBI image with sysupgrade.
+Use the complete verified installation kit.
+
+### 1. Download the installer
+
+Download the following archive from the GitHub release:
+
+    BE10000-RC02-r0-31149fe5-installer.tar
 
 Expected archive SHA256:
 
-    a710a7214474191abc74b0d7a4f92c8a8cf64b9d75b160e8325c6ec7ef14b1a4
+    2e2c38aeaab0d0120a7efea537260bb2a6cab9c8ca1cdfeff9242774589d1a81
 
-Expected SHA256 of the installation manifest:
+Expected installation manifest SHA256:
 
     4f7e1e1d42339d2205a91f267422398d78ec427fd162c152dc46ac026893a132
 
-Verify the archive before extraction. Extract the
-seven expected kit files into a private temporary
-directory for verification.
+### 2. Transfer the archive to the router
 
-Verify SHA256SUMS against the trusted manifest digest,
-then verify all six listed components.
+Transfer the archive to /tmp using SCP or SFTP.
 
-The installer expects the verified kit files directly
-under /tmp. Do not overwrite unrelated files or follow
-unexpected symbolic links.
+For example, from a computer with SSH access to the
+router and a local copy of the installer:
 
-Ensure the installer and its helper executables are
-executable and owned by root.
+    scp BE10000-RC02-r0-31149fe5-installer.tar root@192.168.1.1:/tmp/
 
-## Read-only checks
+Replace 192.168.1.1 with the actual router address.
 
-Use the trusted manifest SHA256 as the argument:
+Connect to the router:
 
-    /tmp/be10000-install status MANIFEST_SHA256
-    /tmp/be10000-install check MANIFEST_SHA256
+    ssh root@192.168.1.1
 
-Both operations must succeed.
+All remaining commands are executed on the router.
 
-Review the reported active slot, inactive target,
-partition layout, NAND health, and boot environment.
+### 3. Inspect the running firmware
 
-## Installation
+    cat /etc/openwrt_release
+    cat /tmp/sysinfo/board_name
+    cat /proc/cmdline
+    cat /proc/mounts
+    cat /proc/swaps
+    df -h /tmp
 
-Only proceed after explicitly accepting that the
-inactive slot will be overwritten.
+The board name must be xiaomi,be10000.
+Verify the supported RC01 hardware revision separately.
 
-    /tmp/be10000-install install MANIFEST_SHA256
+The currently running firmware must be confirmed,
+working and suitable as a fallback.
 
-Replace MANIFEST_SHA256 with the verified 64-character
-manifest digest.
+On project firmware, inspect its boot status:
 
-The installer selects the inactive slot, verifies
-the sealed firmware input, writes and reads back the
-image, and performs controlled boot activation.
+    /usr/sbin/be10000-bootconfirm status
 
-Do not reboot if any validation or transaction fails.
-Do not automatically retry a failed write.
+Installation requires inactive swap and safe storage
+conditions. Do not disconnect a mounted external drive.
+Resolve active Extroot, external mounts and swap before
+continuing with the supported installation procedure.
+
+### 4. Verify and extract the installation kit
+
+Run the following block as root:
+
+    echo CHECK
+    (
+    set -eu
+    cd /tmp
+
+    ARCHIVE=BE10000-RC02-r0-31149fe5-installer.tar
+    ARCHIVE_SHA=2e2c38aeaab0d0120a7efea537260bb2a6cab9c8ca1cdfeff9242774589d1a81
+    MANIFEST_SHA=4f7e1e1d42339d2205a91f267422398d78ec427fd162c152dc46ac026893a132
+    IMAGE=openwrt-qualcommbe-ipq95xx-xiaomi_be10000-squashfs-factory.ubi
+
+    test -f "$ARCHIVE"
+    test ! -L "$ARCHIVE"
+
+    printf '%s  %s\n' "$ARCHIVE_SHA" "$ARCHIVE" | sha256sum -c -
+
+    FILES="SHA256SUMS be10000-install be10000-install.sh be10000-env-verify be10000-sealed-exec be10000-ubi-verify $IMAGE"
+
+    for FILE in $FILES; do
+        if [ -e "/tmp/$FILE" ] || [ -L "/tmp/$FILE" ]; then
+            echo "Destination already exists: /tmp/$FILE"
+            exit 1
+        fi
+    done
+
+    umask 077
+    WORK=$(mktemp -d /tmp/be10000-kit.XXXXXXXX)
+    trap 'rm -rf "$WORK"' EXIT
+
+    tar -xf "$ARCHIVE" -C "$WORK"
+
+    cd "$WORK"
+
+    printf '%s  SHA256SUMS\n' "$MANIFEST_SHA" | sha256sum -c -
+    sha256sum -c SHA256SUMS
+
+    for FILE in $FILES; do
+        test -f "$FILE"
+        test ! -L "$FILE"
+        chown 0:0 "$FILE"
+    done
+
+    chmod 755 be10000-install be10000-env-verify \
+        be10000-sealed-exec be10000-ubi-verify
+
+    chmod 644 SHA256SUMS be10000-install.sh "$IMAGE"
+
+    for FILE in $FILES; do
+        cp -p "$FILE" "/tmp/$FILE"
+    done
+
+    cd /tmp
+
+    printf '%s  SHA256SUMS\n' "$MANIFEST_SHA" | sha256sum -c -
+    sha256sum -c SHA256SUMS
+
+    echo "INSTALLATION_KIT_INTEGRITY=PASS"
+    )
+
+Stop if any command fails.
+
+### 5. Run read-only installer checks
+
+    /tmp/be10000-install status 4f7e1e1d42339d2205a91f267422398d78ec427fd162c152dc46ac026893a132
+
+    /tmp/be10000-install check 4f7e1e1d42339d2205a91f267422398d78ec427fd162c152dc46ac026893a132
+
+Expected results include:
+
+    INSTALLER_STATUS=PASS
+    INSTALLER_CHECK=PASS
+    NAND_WRITE=NOT_PERFORMED
+    ENV_WRITE=NOT_PERFORMED
+    REBOOT=NOT_PERFORMED
+
+Review ACTIVE_SLOT, TARGET_SLOT and TARGET_MTD.
+
+Slot mapping:
+
+| Active slot | Installation target |
+|---|---|
+| 0 (rootfs, mtd24) | 1 (rootfs_1, mtd25) |
+| 1 (rootfs_1, mtd25) | 0 (rootfs, mtd24) |
+
+The installer selects the target automatically.
+
+### 6. Install the factory image
+
+WARNING: The following command overwrites the
+inactive firmware slot. Maintain stable power.
+
+    /tmp/be10000-install install 4f7e1e1d42339d2205a91f267422398d78ec427fd162c152dc46ac026893a132
+
+Expected final results:
+
+    NAND_WRITE_VERIFIED=PASS
+    READBACK_VERIFICATION=PASS
+    COMBINED_ACTIVATION=PASS
+    COMBINED_TRANSACTION=PASS
+    INSTALLER_INSTALL=PASS
+    REBOOT=NOT_PERFORMED
+
+The installer performs NAND programming, logical
+readback verification and controlled boot activation.
+
+The router does not reboot automatically.
+
+Do not reboot or automatically retry installation
+if the transaction fails.
 
 ## Reboot and automatic confirmation
 
@@ -108,7 +230,12 @@ rollback remains subject to its safety conditions.
 The final r0-31149fe5 installer archive has passed
 software integrity verification.
 
-Final hardware acceptance is pending.
+Inactive-slot installation from a confirmed project
+OpenWrt firmware and subsequent automatic boot
+confirmation have passed hardware testing.
+
+The installer archive was subsequently repacked
+with root ownership without changing its contents.
 
 Do not install while external storage or swap is
 in active use. Any storage shutdown procedure must

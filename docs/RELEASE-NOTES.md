@@ -26,6 +26,21 @@ Installer packaging: PASS.
 Signed package repository: PASS.
 Public source identity: PASS.
 
-Final hardware qualification: PENDING.
+Hardware qualification:
+
+- Inactive-slot factory installation: PASS.
+- NAND logical readback verification: PASS.
+- Automatic confirmation after factory installation: PASS.
+- Native current-slot sysupgrade: PASS.
+- Automatic confirmation after sysupgrade: PASS.
+- Synthetic Extroot fstab preservation: PASS.
+- Return to the previous RC01 firmware: PASS.
+- Installer archive ownership audit: PASS.
+
+Direct stock installation, active Extroot sysupgrade
+and automatic failure rollback remain unqualified.
+
+The corrected installer archive retains the exact
+component contents used during hardware testing.
 
 See KNOWN-ISSUES.md for remaining limitations.

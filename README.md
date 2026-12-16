@@ -91,8 +91,12 @@ NAND readback verification, native sysupgrade, Ethernet,
 hardware flow offload and three-radio wireless operation.
 
 Automatic boot confirmation has passed 38 regression tests.
-Hardware qualification of the updated implementation
-is pending.
+Automatic boot confirmation has been demonstrated on hardware
+after both factory installation and native sysupgrade.
+
+Extroot configuration restoration was verified using a
+test configuration. Migration of an active external root
+filesystem has not been qualified.
 
 See the known issues before installing.
 
@@ -106,7 +110,7 @@ after checking firmware and kernel compatibility.
 
 ## Documentation
 
-- [Installation from OpenWrt](docs/INSTALL-OPENWRT.md)
+- [Factory installation from OpenWrt via SSH](docs/INSTALL-OPENWRT.md)
 - [Installation from stock](docs/INSTALL-STOCK.md)
 - [Sysupgrade](docs/SYSUPGRADE.md)
 - [Recovery](docs/RECOVERY.md)

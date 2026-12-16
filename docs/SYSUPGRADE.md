@@ -58,11 +58,15 @@ migration is performed.
 
 ## Qualification status
 
-Native sysupgrade with preserved settings was
-demonstrated on r0-f8275304.
+Native current-slot sysupgrade and automatic boot
+confirmation were demonstrated on r0-31149fe5.
 
-The final r0-31149fe5 Extroot integration has not yet
-completed hardware qualification.
+A synthetic enabled Extroot entry with a nonexistent
+UUID was restored and automatically disabled.
+The original fstab was preserved byte for byte.
+
+Sysupgrade with a genuinely active external overlay
+has not been hardware-qualified.
 
 Do not perform an upgrade with active Extroot until
 the corresponding hardware qualification is completed.
