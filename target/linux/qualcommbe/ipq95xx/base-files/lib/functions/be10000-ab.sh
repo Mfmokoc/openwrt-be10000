@@ -876,6 +876,12 @@ be10000_confirm_locked() (
 
     be10000_check_storage_state || return 1
 
+    if [ -e /tmp/be10000-extroot-restore-failed ] ||
+       [ -L /tmp/be10000-extroot-restore-failed ]; then
+        be10000_ab_error "Extroot restore failed"
+        return 1
+    fi
+
     if [ -e /tmp/be10000-rollback-pending ] ||
        [ -L /tmp/be10000-rollback-pending ]; then
         be10000_ab_error "rollback already requested"
@@ -937,7 +943,7 @@ be10000_confirm_boot() {
 
 # Refresh the active counter after a healthy confirmed boot,
 # or complete recovery of the previously successful slot.
-# Never confirm a trial automatically.
+# Confirm a validated trial after late-boot health checks.
 # Reset both counters only for validated rollback recovery.
 # Called only while holding the BE10000 A/B lock.
 
@@ -981,7 +987,9 @@ be10000_refresh_confirmed_locked() (
         return 1
 
     case "$state" in
-        trial|pending)
+        trial)
+            ;;
+        pending)
             printf '%s\n' skipped
             return 0
             ;;
@@ -1019,6 +1027,19 @@ be10000_refresh_confirmed_locked() (
     pidof dropbear >/dev/null || return 1
     pidof netifd >/dev/null || return 1
     pidof ubusd >/dev/null || return 1
+
+    # Confirm a healthy trial at late boot.
+    if [ "$state" = "trial" ]; then
+        local confirmed
+
+        confirmed="$(be10000_confirm_locked)" ||
+            return 1
+
+        [ "$confirmed" = "$active" ] || return 1
+
+        printf '%s\n' "confirmed_slot=$confirmed"
+        return 0
+    fi
 
     result=refreshed
 
