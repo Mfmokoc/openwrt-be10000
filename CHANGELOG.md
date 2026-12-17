@@ -1,3 +1,10 @@
+# RC02 correction — r0-d3199913
+
+- Embedded signed revision-specific and common repositories.
+- Added missing iptables-nft dependencies.
+- Verified package dependency resolution.
+- Retained Linux 6.18.64.
+
 # Xiaomi BE10000 — Changelog
 
 ## RC02 — r0-31149fe5

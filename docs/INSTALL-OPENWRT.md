@@ -1,8 +1,13 @@
 # XIAOMI BE10000 RC01 — Installation from OpenWrt
 
+> [!IMPORTANT]
+> Current corrected release: r0-d3199913.
+> Hardware test results referring to r0-31149fe5 apply to the preceding build.
+> Final hardware qualification of r0-d3199913 remains pending.
+
 Firmware: OpenWrt 25.12 SNAPSHOT
 Kernel: Linux 6.18.64
-Release: RC02 / r0-31149fe5
+Release: RC02 / r0-d3199913
 
 > [!WARNING]
 > Only the XIAOMI BE10000 RC01 hardware revision is
@@ -40,15 +45,15 @@ Use the complete verified installation kit.
 
 Download the following archive from the GitHub release:
 
-    BE10000-RC02-r0-31149fe5-installer.tar
+    BE10000-RC02-r0-d3199913-installer.tar
 
 Expected archive SHA256:
 
-    2e2c38aeaab0d0120a7efea537260bb2a6cab9c8ca1cdfeff9242774589d1a81
+    22a55b329174db82d7d8e47992695ba314d43a0ea2926c03ae33f747165ab69c
 
 Expected installation manifest SHA256:
 
-    4f7e1e1d42339d2205a91f267422398d78ec427fd162c152dc46ac026893a132
+    797359953514cc5d885285790ab06fa35d063d36b44956c9e2d7e57b947c5dee
 
 ### 2. Transfer the archive to the router
 
@@ -57,7 +62,7 @@ Transfer the archive to /tmp using SCP or SFTP.
 For example, from a computer with SSH access to the
 router and a local copy of the installer:
 
-    scp BE10000-RC02-r0-31149fe5-installer.tar root@192.168.1.1:/tmp/
+    scp BE10000-RC02-r0-d3199913-installer.tar root@192.168.1.1:/tmp/
 
 Replace 192.168.1.1 with the actual router address.
 
@@ -100,9 +105,9 @@ Run the following block as root:
     set -eu
     cd /tmp
 
-    ARCHIVE=BE10000-RC02-r0-31149fe5-installer.tar
-    ARCHIVE_SHA=2e2c38aeaab0d0120a7efea537260bb2a6cab9c8ca1cdfeff9242774589d1a81
-    MANIFEST_SHA=4f7e1e1d42339d2205a91f267422398d78ec427fd162c152dc46ac026893a132
+    ARCHIVE=BE10000-RC02-r0-d3199913-installer.tar
+    ARCHIVE_SHA=22a55b329174db82d7d8e47992695ba314d43a0ea2926c03ae33f747165ab69c
+    MANIFEST_SHA=797359953514cc5d885285790ab06fa35d063d36b44956c9e2d7e57b947c5dee
     IMAGE=openwrt-qualcommbe-ipq95xx-xiaomi_be10000-squashfs-factory.ubi
 
     test -f "$ARCHIVE"
@@ -157,9 +162,9 @@ Stop if any command fails.
 
 ### 5. Run read-only installer checks
 
-    /tmp/be10000-install status 4f7e1e1d42339d2205a91f267422398d78ec427fd162c152dc46ac026893a132
+    /tmp/be10000-install status 797359953514cc5d885285790ab06fa35d063d36b44956c9e2d7e57b947c5dee
 
-    /tmp/be10000-install check 4f7e1e1d42339d2205a91f267422398d78ec427fd162c152dc46ac026893a132
+    /tmp/be10000-install check 797359953514cc5d885285790ab06fa35d063d36b44956c9e2d7e57b947c5dee
 
 Expected results include:
 
@@ -185,7 +190,7 @@ The installer selects the target automatically.
 WARNING: The following command overwrites the
 inactive firmware slot. Maintain stable power.
 
-    /tmp/be10000-install install 4f7e1e1d42339d2205a91f267422398d78ec427fd162c152dc46ac026893a132
+    /tmp/be10000-install install 797359953514cc5d885285790ab06fa35d063d36b44956c9e2d7e57b947c5dee
 
 Expected final results:
 
@@ -227,7 +232,7 @@ rollback remains subject to its safety conditions.
 
 ## RC02 qualification notice
 
-The final r0-31149fe5 installer archive has passed
+The corrected r0-d3199913 installer archive has passed
 software integrity verification.
 
 Inactive-slot installation from a confirmed project

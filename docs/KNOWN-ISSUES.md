@@ -78,3 +78,17 @@ Final hardware qualification remains pending.
 
 English is the default LuCI language.
 Additional translations are installed separately.
+
+## Corrected RC02 revision r0-d3199913
+
+The new revision introduces a different kernel ABI.
+
+Package dependency resolution, signed repository access
+and firmware integrity have been verified in software.
+Final hardware qualification remains pending.
+
+A migration attempt from RC01 with active Extroot did not
+complete. This migration scenario remains unqualified.
+
+Application runtime compatibility and automatic rollback
+are not guaranteed by package dependency checks.

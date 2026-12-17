@@ -11,10 +11,10 @@
 
 ## Firmware source
 
-- Firmware revision: r0-31149fe5
-- Development commit: 31149fe54c8c99ade7a1022c9ced481c47956968
-- Equivalent public source commit: a58b6f58f67b6048636d9ef1f1960e239d2e0ff4
-- Source tree: b797fff58e1e5ce5802c07d433aa6aba252ea489
+- Firmware revision: r0-d3199913
+- Development commit: d3199913e9e9e84c9c21ed806d23ec28c2ed5209
+- Equivalent public source commit: 8dce445bcf161b5f3a4c325a18d1850f25614459
+- Source tree: f390191e32e9833f4d1b36addc605dad9a9a114a
 - Runtime distribution: 25.12-SNAPSHOT
 - Linux: 6.18.64
 - Wireless backports: 6.18.67

@@ -1,46 +1,33 @@
-# RC02 — r0-31149fe5
+# RC02 correction — r0-d3199913
 
-Supported hardware: Xiaomi BE10000 RC01.
+Supported hardware: Xiaomi BE10000 RC01 only.
 
 ## Changes
 
-- Updated OpenWrt 25.12 upstream sources.
-- Retained Linux kernel 6.18.64.
-- Updated wireless backports to 6.18.67.
-- Restored native NAND sysupgrade.
-- Automatic A/B boot confirmation after late-boot health checks.
-- Updated firmware slot activation policy.
-- Added Extroot configuration preservation.
-- Added Diskman and storage utilities.
-- Added donor-based NFC management.
-- Integrated EDMA TX queue safety improvements.
-- Disabled incompatible default APK target feed.
-- Added a signed revision-specific package repository.
-- Anonymized kernel build identity.
+- Automatically configured signed APK repositories.
+- One firmware-specific package index per revision.
+- Independent common application repository.
+- Embedded repository public signing key.
+- First-boot repository configuration synchronization.
+- Added iptables-nft and corresponding kernel modules.
+- Retained TPROXY and TUN support.
+- Retained Linux 6.18.64 and wireless backports 6.18.67.
+- Retained the verified inactive-slot factory installer.
+- Retained native current-slot NAND sysupgrade.
+- Retained automatic boot confirmation and Extroot policy.
 
 ## Qualification
 
-Firmware build: PASS.
-Artifact integrity: PASS.
-Installer packaging: PASS.
-Signed package repository: PASS.
-Public source identity: PASS.
+- Firmware build: PASS.
+- Artifact integrity: PASS.
+- Installer archive ownership and integrity: PASS.
+- Embedded repositories: PASS.
+- Repository signature and publication: PASS.
+- APK dependency resolution: PASS.
 
-Hardware qualification:
+Hardware qualification of this corrected build: PENDING.
 
-- Inactive-slot factory installation: PASS.
-- NAND logical readback verification: PASS.
-- Automatic confirmation after factory installation: PASS.
-- Native current-slot sysupgrade: PASS.
-- Automatic confirmation after sysupgrade: PASS.
-- Synthetic Extroot fstab preservation: PASS.
-- Return to the previous RC01 firmware: PASS.
-- Installer archive ownership audit: PASS.
-
-Direct stock installation, active Extroot sysupgrade
-and automatic failure rollback remain unqualified.
-
-The corrected installer archive retains the exact
-component contents used during hardware testing.
+The previous RC02 hardware test results remain associated
+with r0-31149fe5.
 
 See KNOWN-ISSUES.md for remaining limitations.

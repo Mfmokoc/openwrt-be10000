@@ -1,20 +1,19 @@
-# RC02 public source identity
+# Public source identity
 
-Development source:
-31149fe54c8c99ade7a1022c9ced481c47956968
+Firmware revision: r0-d3199913
 
-Equivalent public source:
-a58b6f58f67b6048636d9ef1f1960e239d2e0ff4
+Development source commit:
+
+    d3199913e9e9e84c9c21ed806d23ec28c2ed5209
+
+Equivalent public source commit:
+
+    8dce445bcf161b5f3a4c325a18d1850f25614459
 
 Identical Git source tree:
-b797fff58e1e5ce5802c07d433aa6aba252ea489
 
-Firmware build revision:
-r0-31149fe5
+    f390191e32e9833f4d1b36addc605dad9a9a114a
 
-The public source commit imports the exact development
-source tree while preserving the previous public
-repository history.
-
-The subsequent documentation commit also disables
-upstream repository CI workflows.
+The public commit contains the exact tracked source tree
+of the firmware build, with public repository ancestry.
+Documentation changes are maintained separately.

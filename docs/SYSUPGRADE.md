@@ -1,8 +1,13 @@
 # OpenWrt sysupgrade
 
+> [!IMPORTANT]
+> Current corrected release: r0-d3199913.
+> Hardware test results referring to r0-31149fe5 apply to the preceding build.
+> Final hardware qualification of r0-d3199913 remains pending.
+
 Supported hardware: Xiaomi BE10000 RC01 only.
 
-Firmware revision: r0-31149fe5
+Firmware revision: r0-d3199913
 Linux: 6.18.64
 
 ## Upgrade image
@@ -11,7 +16,7 @@ openwrt-qualcommbe-ipq95xx-xiaomi_be10000-squashfs-sysupgrade.bin
 
 SHA256:
 
-8ba2df9cac2c34cbaea70df381eec6f1a655b840bb24c223acb64717b53e4cf9
+a9d9f73386cb00bfe0514fb3ebe53f75aebb7ad9626d2d404fb0e6509fae19e5
 
 ## Upgrade architecture
 

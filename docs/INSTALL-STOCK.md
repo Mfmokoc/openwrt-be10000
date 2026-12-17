@@ -1,4 +1,9 @@
 Supported hardware: XIAOMI BE10000 RC01 only.
+
+> [!IMPORTANT]
+> Current corrected release: r0-d3199913.
+> Hardware test results referring to r0-31149fe5 apply to the preceding build.
+> Final hardware qualification of r0-d3199913 remains pending.
 Firmware base: OpenWrt 25.12 SNAPSHOT.
 Linux kernel: 6.18.64.
 
@@ -27,15 +32,15 @@ The installer does not reboot the router.
 
 ## Installation kit
 
-BE10000-RC02-r0-31149fe5-installer.tar
+BE10000-RC02-r0-d3199913-installer.tar
 
 Trusted archive SHA256:
 
-2e2c38aeaab0d0120a7efea537260bb2a6cab9c8ca1cdfeff9242774589d1a81
+22a55b329174db82d7d8e47992695ba314d43a0ea2926c03ae33f747165ab69c
 
 Trusted SHA256SUMS SHA256:
 
-4f7e1e1d42339d2205a91f267422398d78ec427fd162c152dc46ac026893a132
+797359953514cc5d885285790ab06fa35d063d36b44956c9e2d7e57b947c5dee
 
 Obtain these expected checksums from a trusted source
 independent of the transferred archive.
@@ -99,7 +104,7 @@ This procedure remains experimental.
 
 ## RC02 qualification notice
 
-The final r0-31149fe5 installer archive has passed
+The corrected r0-d3199913 installer archive has passed
 software integrity verification.
 
 Direct installation from stock firmware remains

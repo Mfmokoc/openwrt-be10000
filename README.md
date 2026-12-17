@@ -19,7 +19,7 @@ router, based on the OpenWrt 25.12 branch.
 |---|---|
 | Hardware revision | RC01 |
 | Firmware release | RC02 |
-| Firmware revision | r0-31149fe5 |
+| Firmware revision | r0-d3199913 |
 | Upstream baseline | v25.12.6 |
 | Upstream update | 2026-12-12 |
 | Runtime version | 25.12-SNAPSHOT |
@@ -43,7 +43,7 @@ router, based on the OpenWrt 25.12 branch.
 - Three wireless radios.
 - Ethernet and decorative RGB LED controls.
 - Donor-based NFC management.
-- Revision-specific signed APK repository.
+- Automatically configured signed firmware-specific and common APK repositories.
 - Compatible TPROXY and TUN packages.
 
 Wireless interfaces are disabled by default.
@@ -86,17 +86,19 @@ standard sysupgrade image. Do not interchange these files.
 
 ## Qualification status
 
-Previous RC02 builds demonstrated inactive-slot installation,
-NAND readback verification, native sysupgrade, Ethernet,
-hardware flow offload and three-radio wireless operation.
+The corrected RC02 revision r0-d3199913 has passed
+firmware build, artifact integrity, installer packaging,
+embedded repository and APK dependency resolution checks.
 
-Automatic boot confirmation has passed 38 regression tests.
-Automatic boot confirmation has been demonstrated on hardware
-after both factory installation and native sysupgrade.
+The preceding revision r0-31149fe5 demonstrated
+inactive-slot installation, NAND readback verification,
+automatic boot confirmation and native current-slot sysupgrade.
 
-Extroot configuration restoration was verified using a
-test configuration. Migration of an active external root
-filesystem has not been qualified.
+Final hardware qualification of r0-d3199913 remains pending.
+
+A real-world upgrade from RC01 with active Extroot did not
+complete successfully. Do not treat this migration scenario
+as qualified.
 
 See the known issues before installing.
 
@@ -105,8 +107,8 @@ See the known issues before installing.
 - [Firmware releases](https://github.com/Mfmokoc/openwrt-be10000/releases)
 - [Signed package repository](docs/PACKAGES.md)
 
-The project package repository must be enabled manually
-after checking firmware and kernel compatibility.
+Both project APK repositories and the signing key are
+included in the corrected firmware.
 
 ## Documentation
 

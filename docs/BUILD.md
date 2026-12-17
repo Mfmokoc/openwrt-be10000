@@ -1,5 +1,12 @@
 # XIAOMI BE10000 RC02 — Building from source
 
+> [!IMPORTANT]
+> For the corrected r0-d3199913 firmware, use the
+> config.buildinfo and feeds.buildinfo files distributed
+> with release v0.1.0-rc2.1 together with the exact source
+> commit documented in PUBLIC-SOURCE-IDENTITY.md.
+
+
 Base: OpenWrt 25.12 SNAPSHOT
 Kernel: Linux 6.18.64
 
