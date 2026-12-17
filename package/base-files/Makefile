@@ -29,6 +29,8 @@ PKG_CONFIG_DEPENDS += \
 	CONFIG_PER_FEED_REPO \
 	$(foreach feed,$(FEEDS_AVAILABLE),CONFIG_FEED_$(feed))
 
+PKG_FILE_DEPENDS += $(CURDIR)/be10000-repository
+
 include $(INCLUDE_DIR)/package.mk
 
 ifneq ($(DUMP),1)
@@ -253,6 +255,16 @@ ifneq ($(CONFIG_USE_APK),)
 	mkdir -p $(1)/etc/apk/repositories.d
 	$(call FeedSourcesAppendAPK,$(1)/etc/apk/repositories.d/distfeeds.list)
 	$(VERSION_SED_SCRIPT) $(1)/etc/apk/repositories.d/distfeeds.list
+
+	if [ "$(call qstrip,$(CONFIG_TARGET_PROFILE))" = "DEVICE_xiaomi_be10000" ] || \
+	   [ "$(CONFIG_TARGET_qualcommbe_ipq95xx_DEVICE_xiaomi_be10000)" = "y" ]; then \
+		$(INSTALL_DIR) $(1)/etc/apk/keys; \
+		$(INSTALL_DIR) $(1)/etc/uci-defaults; \
+		$(INSTALL_DATA) ./be10000-repository/be10000-repository.pem $(1)/etc/apk/keys/; \
+		$(INSTALL_DATA) ./be10000-repository/be10000.list $(1)/etc/apk/repositories.d/; \
+		$(VERSION_SED_SCRIPT) $(1)/etc/apk/repositories.d/be10000.list; \
+		$(INSTALL_BIN) ./be10000-repository/99-be10000-apk-repository $(1)/etc/uci-defaults/; \
+	fi
 
 	rm -f $(1)/etc/uci-defaults/13_fix-group-user
 	rm -f $(1)/sbin/pkg_check
