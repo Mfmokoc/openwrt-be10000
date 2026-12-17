@@ -1,0 +1,37 @@
+#!/bin/sh
+
+set -e
+
+[ "$(cat /tmp/sysinfo/board_name)" = "xiaomi,be10000" ] ||
+    exit 0
+
+update_managed_file() {
+    local path tmp
+
+    path="$1"
+
+    [ -s "/rom$path" ] || return 1
+
+    mkdir -p "$(dirname "$path")"
+
+    if cmp -s "/rom$path" "$path"; then
+        return 0
+    fi
+
+    tmp="$(mktemp "${path}.XXXXXX")" || return 1
+
+    if ! cp "/rom$path" "$tmp" ||
+       ! chmod 644 "$tmp" ||
+       ! mv -f "$tmp" "$path"
+    then
+        rm -f "$tmp"
+        return 1
+    fi
+}
+
+update_managed_file /etc/apk/keys/be10000-repository.pem
+update_managed_file /etc/apk/repositories.d/be10000.list
+
+logger -t be10000-apk "Firmware repositories synchronized"
+
+exit 0

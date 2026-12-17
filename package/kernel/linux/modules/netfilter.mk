@@ -54,7 +54,9 @@ $(eval $(call KernelPackage,nf-conncount))
 define KernelPackage/nf-ipt
   SUBMENU:=$(NF_MENU)
   TITLE:=Iptables core
-  KCONFIG:=$(KCONFIG_NF_IPT)
+  KCONFIG:=$(KCONFIG_NF_IPT) \
+		CONFIG_IP_NF_IPTABLES_LEGACY \
+		CONFIG_NETFILTER_XTABLES_LEGACY=y
   FILES:=$(foreach mod,$(NF_IPT-m),$(LINUX_DIR)/net/$(mod).ko)
   AUTOLOAD:=$(call AutoProbe,$(notdir $(NF_IPT-m)))
 endef
@@ -65,7 +67,8 @@ $(eval $(call KernelPackage,nf-ipt))
 define KernelPackage/nf-ipt6
   SUBMENU:=$(NF_MENU)
   TITLE:=Ip6tables core
-  KCONFIG:=$(KCONFIG_NF_IPT6)
+  KCONFIG:=$(KCONFIG_NF_IPT6) \
+		CONFIG_IP6_NF_IPTABLES_LEGACY
   FILES:=$(foreach mod,$(NF_IPT6-m),$(LINUX_DIR)/net/$(mod).ko)
   AUTOLOAD:=$(call AutoProbe,$(notdir $(NF_IPT6-m)))
   DEPENDS:=+kmod-nf-ipt +kmod-nf-log6
