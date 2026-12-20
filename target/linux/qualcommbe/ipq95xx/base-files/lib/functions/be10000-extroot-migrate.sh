@@ -158,6 +158,12 @@ be10000_extroot_migrate() (
     be10000_prepare_usb_overlay \
         /overlay "$stage/new" "$saved" || exit 1
 
+    # Record managed backups without changing migration policy.
+    if . /lib/functions/be10000-overlay-retention.sh; then
+        be10000_record_overlay_backup "$mnt" "$stage" ||
+            logger -t be10000-extroot "Backup retention deferred"
+    fi
+
     # Mark only the newly prepared external overlay.
     sed -n "s/^DISTRIB_REVISION='\(.*\)'$/\1/p" \
         /etc/openwrt_release > \
