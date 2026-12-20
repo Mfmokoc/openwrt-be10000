@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: ISC
 // Adapted from zh8416/immortalwrt, authored by ViKing.
-import { access } from 'fs';
 import * as rtnl from 'rtnl';
 import * as uloop from 'uloop';
 
@@ -13,21 +12,22 @@ function schedule() {
 	pending = uloop.timer(500, () => {
 		pending = null;
 		if (system([ '/sbin/fw4', '-q', 'reload-offload' ]) != 0)
-			warn('Unable to refresh wireless flowtable devices\n');
+			warn('Unable to reconcile flowtable devices\n');
 	});
 }
 
 uloop.init();
 
-// Bridge attachment emits RTM_NEWLINK even when the AP already exists.
+// Ethernet and wireless members can appear, change bridges or disappear after
+// netifd has brought up WAN and firewall4 has created the initial flowtable.
+// fw4 checks the device set under its own lock before reloading the ruleset.
 let listener = rtnl.listener(event => {
-	let name = event.msg?.ifname;
-	if (name && access(`/sys/class/net/${name}/phy80211`))
+	if (event.msg?.ifname)
 		schedule();
-}, [ rtnl.const.RTM_NEWLINK ], [ rtnl.const.RTNLGRP_LINK ]);
+}, [ rtnl.const.RTM_NEWLINK, rtnl.const.RTM_DELLINK ], [ rtnl.const.RTNLGRP_LINK ]);
 
 if (!listener)
-	die(`Unable to watch wireless links: ${rtnl.error()}\n`);
+	die(`Unable to watch network links: ${rtnl.error()}\n`);
 
 listener.set_overrun_handler(schedule);
 schedule();
