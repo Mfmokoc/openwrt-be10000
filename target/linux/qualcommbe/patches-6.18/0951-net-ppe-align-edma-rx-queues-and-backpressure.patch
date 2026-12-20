@@ -1,0 +1,75 @@
+Subject: [PATCH] net: ppe: align EDMA receive queues and backpressure
+
+Backport of ViKing's Qualcomm PPE receive queue fix.
+Source: vikingyfy/immortalwrt
+Source-Commit: 74bfd4b191f387e0ec0891d9ff33d7c8eb4caae3
+Adapted to the integrated BE10000 Linux 6.18 datapath.
+
+--- a/drivers/net/ethernet/qualcomm/ppe/edma_cfg_rx.c
++++ b/drivers/net/ethernet/qualcomm/ppe/edma_cfg_rx.c
+@@ -30,8 +30,6 @@
+ /* EDMA Queue ID to Ring ID configuration. */
+ #define EDMA_QID2RID_NUM_PER_REG	4
+ 
+-int rx_queues[] = {0, 8, 16, 24};
+-
+ static u32 edma_rx_ring_queue_map[][EDMA_MAX_CORE] = {{ 0, 8, 16, 24 },
+ 						{ 1, 9, 17, 25 },
+ 						{ 2, 10, 18, 26 },
+@@ -55,7 +53,7 @@
+ 		rxdesc_ring = &edma_ctx->rx_rings[i];
+ 
+ 		ret = ppe_edma_ring_to_queues_config(edma_ctx->ppe_dev, rxdesc_ring->ring_id,
+-						     ARRAY_SIZE(rx_queues), rx_queues);
++						     0, NULL);
+ 		if (ret) {
+ 			pr_err("Error in unmapping rxdesc ring %d to PPE queue mapping to disable its backpressure configuration\n",
+ 			       i);
+@@ -120,22 +118,25 @@
+ {
+ 	struct edma_hw_info *hw_info = edma_ctx->hw_info;
+ 	struct edma_ring_info *rx = hw_info->rx;
+-	u32 i;
++	int queues[EDMA_MAX_PRI_PER_CORE];
++	u32 i, pri;
+ 	int ret;
+ 
+-	/* Rxdesc ring to PPE queue mapping */
++	/* Apply backpressure to the unicast queues feeding each ring. */
+ 	for (i = 0; i < rx->num_rings; i++) {
+ 		struct edma_rxdesc_ring *rxdesc_ring;
+ 
+ 		rxdesc_ring = &edma_ctx->rx_rings[i];
++		for (pri = 0; pri < ARRAY_SIZE(queues); pri++)
++			queues[pri] = edma_rx_ring_queue_map[pri][i];
+ 
+ 		ret = ppe_edma_ring_to_queues_config(edma_ctx->ppe_dev,
+ 						     rxdesc_ring->ring_id,
+-						ARRAY_SIZE(rx_queues), rx_queues);
++						ARRAY_SIZE(queues), queues);
+ 		if (ret) {
+ 			pr_err("Error in configuring Rx ring to PPE queue mapping, ret: %d, id: %d\n",
+ 			       ret, rxdesc_ring->ring_id);
+-			if (!edma_cfg_rx_desc_rings_reset_queue_mapping())
++			if (edma_cfg_rx_desc_rings_reset_queue_mapping())
+ 				pr_err("Error in resetting Rx desc ring configurations\n");
+ 
+ 			return ret;
+--- a/drivers/net/ethernet/qualcomm/ppe/edma_rx.c
++++ b/drivers/net/ethernet/qualcomm/ppe/edma_rx.c
+@@ -330,6 +330,7 @@
+ 		return;
+ 	}
+ 
++	skb_record_rx_queue(skb_head, rxdesc_ring - edma_ctx->rx_rings);
+ 	skb_head->protocol = eth_type_trans(skb_head, dev);
+ 
+ 	/* Send packet up the stack. */
+@@ -615,6 +616,7 @@
+ 	if (edma_rx_deliver_vp(rxdesc_pri, skb))
+ 		return true;
+ 
++	skb_record_rx_queue(skb, rxdesc_ring - edma_ctx->rx_rings);
+ 	skb->protocol = eth_type_trans(skb, skb->dev);
+ 	if (skb->dev->features & NETIF_F_GRO) {
+ 		edma_rx_flush_list(rx_list);
