@@ -1,0 +1,156 @@
+#!/bin/sh /etc/rc.common
+
+# Package recovery adapted from the BE7000 romsync procedure.
+# The APK database belongs to the new firmware.
+
+START=99
+
+INVENTORY=/etc/backup/installed_packages.txt
+WORLD_BACKUP=/etc/backup/be10000-apk-world
+PENDING=/etc/be10000-reinstall
+MARKER=/etc/be10000-extroot-migrated
+DONE=/etc/be10000-extroot-packages.done
+
+restore_packages() (
+    local revision repo p tmp status restored=0
+
+    mkdir /tmp/be10000-romsync.lock 2>/dev/null || exit 0
+    trap 'rmdir /tmp/be10000-romsync.lock' EXIT
+
+    revision="$(sed -n "s/^DISTRIB_REVISION='\(.*\)'$/\1/p" \
+        /etc/openwrt_release)"
+
+    [ -n "$revision" ] || exit 1
+    [ "$(cat "$MARKER")" = "$revision" ] || exit 1
+
+    repo="https://raw.githubusercontent.com/Mfmokoc/openwrt-be10000-packages/main/releases/$revision/packages.adb"
+
+    local feeds=/etc/apk/repositories.d/be10000.list
+
+    tmp="$(mktemp /etc/apk/repositories.d/.be10000.XXXXXX)" ||
+        exit 1
+
+    if [ -f "$feeds" ]; then
+        awk '!/^https:\/\/raw\.githubusercontent\.com\/Mfmokoc\/openwrt-be10000-packages\/main\/releases\//'             "$feeds" > "$tmp" || exit 1
+    fi
+
+    printf '%s\n' "$repo" >> "$tmp"
+    chmod 644 "$tmp"
+    mv -f "$tmp" "$feeds" || exit 1
+
+    logger -t be10000-romsync "Matching target repository enabled"
+
+    if [ ! -f "$PENDING" ]; then
+
+        tmp="$(mktemp /etc/.be10000-reinstall.XXXXXX)" || exit 1
+
+        if [ -s "$WORLD_BACKUP" ]; then
+            sed 's/[=<>~@].*//' "$WORLD_BACKUP"
+        elif [ -s "$INVENTORY" ]; then
+            awk '{print $1}' "$INVENTORY"
+        else
+            rm -f "$tmp"
+            logger -t be10000-romsync "No saved package inventory"
+            exit 0
+        fi |
+            grep -E '^[A-Za-z0-9][A-Za-z0-9_.+-]*$' |
+            sort -u > "$tmp"
+
+        mv "$tmp" "$PENDING" || exit 1
+    fi
+
+    local attempt=0
+
+    until apk update >/tmp/be10000-apk-update.log 2>&1; do
+        attempt=$((attempt + 1))
+        if [ "$attempt" -ge 5 ]; then
+            logger -t be10000-romsync "Repository unavailable; retry next boot"
+            exit 1
+        fi
+        sleep 20
+    done
+
+    tmp="$(mktemp /etc/.be10000-pending.XXXXXX)" || exit 1
+
+    while IFS= read -r p; do
+
+        apk info -e "$p" >/dev/null 2>&1 && continue
+
+        case "$p" in
+            kernel|base-files)
+                echo "$p" >> "$tmp"
+                continue
+                ;;
+        esac
+
+        if ! apk add "$p" >>/tmp/be10000-reinstall.log 2>&1 ||
+           ! apk info -e "$p" >/dev/null 2>&1; then
+            echo "$p" >> "$tmp"
+        else
+            restored=1
+        fi
+
+    done < "$PENDING"
+
+    mv -f "$tmp" "$PENDING" || exit 1
+
+    if [ ! -s "$PENDING" ]; then
+        status="$(be10000-bootconfirm status)" || exit 1
+
+        echo "$status" | grep -Fxq 'boot_state=confirmed' || exit 1
+        echo "$status" | grep -Fxq 'storage_state=no_error_marker' || exit 1
+
+        touch "$DONE" || exit 1
+        sync || exit 1
+
+        logger -t be10000-romsync "Package recovery complete"
+
+        if [ "$restored" = 1 ]; then
+            logger -t be10000-romsync "Rebooting after package recovery"
+            reboot
+        fi
+    else
+        logger -t be10000-romsync "Unrestored packages remain in $PENDING"
+    fi
+)
+
+start() {
+    if [ -f /tmp/be10000-extroot-reboot ]; then
+        (
+            local n=0 status
+
+            awk '$2=="/overlay" && $3=="ubifs" {ok=1}
+                 END {exit !ok}' /proc/mounts || exit 1
+
+            while [ "$n" -lt 60 ]; do
+                status="$(be10000-bootconfirm status)" || exit 1
+
+                if echo "$status" | grep -Fxq 'boot_state=confirmed' &&
+                   echo "$status" | grep -Fxq 'storage_state=no_error_marker'; then
+
+                    rm -f /tmp/be10000-extroot-reboot || exit 1
+
+                    logger -t be10000-romsync "Migration complete; rebooting into Extroot"
+                    sync
+                    reboot
+                    exit
+                fi
+
+                n=$((n + 1))
+                sleep 2
+            done
+
+            logger -t be10000-romsync "Automatic reboot deferred"
+        ) </dev/null >/dev/null 2>&1 &
+
+        return 0
+    fi
+
+    [ -s "$MARKER" ] || return 0
+    [ ! -e "$DONE" ] || return 0
+
+    awk '$2=="/overlay" && $3=="ext4" {ok=1}
+         END {exit !ok}' /proc/mounts || return 0
+
+    restore_packages </dev/null >/dev/null 2>&1 &
+}

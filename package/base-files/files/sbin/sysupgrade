@@ -16,6 +16,8 @@ SAVE_OVERLAY=0
 SAVE_OVERLAY_PATH=
 SAVE_PARTITIONS=1
 SAVE_INSTALLED_PKGS=0
+[ "$(cat /tmp/sysinfo/board_name 2>/dev/null)" = "xiaomi,be10000" ] &&
+    SAVE_INSTALLED_PKGS=1
 SKIP_UNCHANGED=0
 CONF_IMAGE=
 CONF_BACKUP_LIST=0
@@ -430,6 +432,14 @@ if [ $TEST -eq 1 ]; then
 fi
 
 install_bin /sbin/upgraded
+if [ "$(cat /tmp/sysinfo/board_name 2>/dev/null)" = "xiaomi,be10000" ]; then
+    swapoff -a || {
+        echo "BE10000: unable to disable swap" >&2
+        exit 1
+    }
+    sync
+fi
+
 v "Commencing upgrade. Closing all shell sessions."
 
 if [ -n "$FAILSAFE" ]; then

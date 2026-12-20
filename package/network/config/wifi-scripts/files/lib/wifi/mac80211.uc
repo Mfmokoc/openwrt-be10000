@@ -136,6 +136,9 @@ for (let phy_name, phy in board.wlan) {
 			width = 80;
 
 		let htmode = filter(htmode_order, (m) => band[lc(m)])[0];
+		let prefer_he20 = be10000 && band_name == "2G" && band.he;
+		if (prefer_he20)
+			htmode = "HE";
 		if (htmode)
 			htmode += width;
 		else
@@ -144,7 +147,8 @@ for (let phy_name, phy in board.wlan) {
 		if (be10000 && band_name in [ "2G", "5G" ]) {
 			let modes = filter(band.modes ?? [], (mode) => {
 				let m = match(mode, /^(EHT|HE|VHT|HT)(20|40|80)$/);
-				return m && int(m[2]) <= width;
+				return m && int(m[2]) <= width &&
+				       !(prefer_he20 && m[1] == "EHT");
 			});
 
 			let plan = maximum_channel_plan(

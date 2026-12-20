@@ -1,3 +1,14 @@
+From: OpenWrt community <openwrt-devel@lists.openwrt.org>
+Date: Thu, 05 Nov 2026 16:18:32 +0800
+Subject: [PATCH] wifi: b43: make the GPIO mask configurable
+
+Add a module parameter for selecting which GPIO pins the b43 driver may
+use.
+
+Original author was not recorded in the imported patch.
+[viking.yfy@qq.com: complete imported patch metadata]
+Signed-off-by: ViKing <viking.yfy@qq.com>
+---
 --- a/drivers/net/wireless/broadcom/b43/b43.h
 +++ b/drivers/net/wireless/broadcom/b43/b43.h
 @@ -840,6 +840,7 @@ struct b43_wldev {
@@ -22,7 +33,7 @@
  static int modparam_bad_frames_preempt;
  module_param_named(bad_frames_preempt, modparam_bad_frames_preempt, int, 0444);
  MODULE_PARM_DESC(bad_frames_preempt,
-@@ -2870,10 +2875,10 @@ static int b43_gpio_init(struct b43_wlde
+@@ -2879,10 +2884,10 @@ static int b43_gpio_init(struct b43_wlde
  	u32 mask, set;
  
  	b43_maskset32(dev, B43_MMIO_MACCTL, ~B43_MACCTL_GPOUTSMSK, 0);

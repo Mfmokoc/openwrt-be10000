@@ -20,7 +20,15 @@ be10000_post_restore() (
 
     be10000_prepare_extroot_fstab \
         /etc/config \
-        /etc/be10000-fstab.pre-sysupgrade
+        /etc/be10000-fstab.pre-sysupgrade || return 1
+
+    . /lib/functions/be10000-extroot-migrate.sh || return 1
+
+    if ! be10000_extroot_migrate; then
+        echo "BE10000: Extroot migration deferred; keeping internal overlay" >&2
+    fi
+
+    return 0
 )
 
 be10000_extroot_recovery() (

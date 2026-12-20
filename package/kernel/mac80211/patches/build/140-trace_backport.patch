@@ -1,3 +1,14 @@
+From: OpenWrt community <openwrt-devel@lists.openwrt.org>
+Date: Thu, 05 Nov 2026 16:18:32 +0800
+Subject: [PATCH] backports: support the older __assign_str trace API
+
+Select the appropriate __assign_str form when building new trace
+definitions against kernels with the older two-argument API.
+
+Original author was not recorded in the imported patch.
+[viking.yfy@qq.com: complete imported patch metadata]
+Signed-off-by: ViKing <viking.yfy@qq.com>
+---
 --- a/drivers/bus/mhi/host/trace.h
 +++ b/drivers/bus/mhi/host/trace.h
 @@ -104,7 +104,11 @@ TRACE_EVENT(mhi_gen_tre,
@@ -680,7 +691,7 @@
  
 --- a/net/wireless/trace.h
 +++ b/net/wireless/trace.h
-@@ -478,7 +478,11 @@ TRACE_EVENT(rdev_add_virtual_intf,
+@@ -488,7 +488,11 @@ TRACE_EVENT(rdev_add_virtual_intf,
  	),
  	TP_fast_assign(
  		WIPHY_ASSIGN;

@@ -1,0 +1,2 @@
+config control 'settings'
+        option profile 'auto'
