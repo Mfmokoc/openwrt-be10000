@@ -87,11 +87,12 @@ be10000_cleanup_old_backup() {
     target="$disk/$old"
     retired="$disk/.be10000-retired.${old##*.}"
 
+    # Preserve pre-existing retired directories for manual review.
+    [ ! -e "$retired" ] &&
+    [ ! -L "$retired" ] || return 1
+
     if [ -e "$target" ] || [ -L "$target" ]; then
         be10000_managed_backup "$target" || return 1
-
-        [ ! -e "$retired" ] &&
-        [ ! -L "$retired" ] || return 1
 
         be10000_backup_unmounted "$target" "$mounts" ||
             return 1
