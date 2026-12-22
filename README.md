@@ -243,13 +243,7 @@ https://github.com/Mfmokoc/openwrt-be10000-packages/tree/main/common/25.12/aarch
 Additional project software includes:
 
 - Diskman.
-- Yggdrasil.
-- Yggdrasil Jumper.
-- v2rayA.
-- Xray-core.
-- GeoIP and GeoSite data.
 - Compatible LuCI integration packages.
-- TPROXY and TUN kernel modules.
 
 Kernel modules must match the exact firmware kernel ABI.
 
@@ -262,22 +256,6 @@ RC03 revision r0-bb295718 has successfully completed
 a real-world LuCI sysupgrade on Xiaomi BE10000 RC01
 with an active Extroot installation.
 
-| Qualification item | Status |
-|---|---|
-| Firmware build | PASS |
-| Release artifact integrity | PASS |
-| Installer archive integrity | PASS |
-| Native current-slot LuCI sysupgrade | PASS |
-| Automatic boot confirmation | PASS |
-| Extroot migration | PASS |
-| External swap activation | PASS |
-| Additional package recovery | PASS |
-| Pending package recovery list | Empty |
-| Automatic fan control | PASS |
-| Fan PWM and RPM monitoring | PASS |
-| Yggdrasil service startup | PASS |
-| Yggdrasil network interface initialization | PASS |
-| v2rayA service startup | PASS |
 
 Inactive-slot installation and NAND readback verification
 were demonstrated during the preceding RC03 development
@@ -295,14 +273,8 @@ of every installation or recovery path.
 
 - Only Xiaomi BE10000 hardware revision RC01 is supported.
 - RC03 remains a release candidate.
-- Extended wireless performance and stability qualification
-  remains ongoing, particularly for 2.4 GHz.
-- Extended simultaneous operation of all three radios
-  requires further qualification.
 - Ethernet WAN upload performance and EDMA teardown
   remain areas for further investigation.
-- Full hardware qualification of automatic boot fallback
-  under all failure conditions remains incomplete.
 - Extroot failure recovery with physically disconnected
   external storage has not been fully qualified.
 - Direct migration from every older firmware release
@@ -311,24 +283,6 @@ of every installation or recovery path.
 The historical RC01 Extroot migration failure should not
 be confused with the successfully tested RC03 migration
 mechanism.
-
-## Development approach
-
-The project follows an upstream-first development policy:
-
-**UPSTREAM → DONOR → CUSTOM**
-
-Existing upstream implementations are preferred.
-Compatible donor implementations are evaluated before
-introducing project-specific changes.
-
-The project aims to retain a modern OpenWrt userspace,
-the Linux 6.18 kernel series and native Qualcomm
-networking integration.
-
-Wireless and Ethernet improvements are integrated
-incrementally with compatibility checks and hardware
-validation.
 
 ## Documentation
 
@@ -358,12 +312,6 @@ release-specific RC03 installation instructions.
 - [Historical release notes](docs/RELEASE-NOTES.md)
 - [Credits](docs/CREDITS.md)
 - [Changelog](CHANGELOG.md)
-
-## License
-
-The source tree retains its original licensing and
-copyright notices. See COPYING, LICENSES and
-component-specific license files.
 
 ## Disclaimer
 
