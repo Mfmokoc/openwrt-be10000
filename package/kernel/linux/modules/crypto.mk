@@ -567,42 +567,6 @@ define KernelPackage/crypto-lib-chacha20
   $(call AddDepends/crypto)
 endef
 
-ifndef CONFIG_TARGET_uml
-define KernelPackage/crypto-lib-chacha20/x86_64
-  KCONFIG+=CONFIG_CRYPTO_CHACHA20_X86_64
-  FILES+=$(LINUX_DIR)/arch/x86/crypto/chacha-x86_64.ko
-endef
-endif
-
-# Note that a non-neon fallback implementation is available on arm32 when
-# NEON is not supported, hence all arm targets can utilize lib-chacha20/arm
-define KernelPackage/crypto-lib-chacha20/arm
-  KCONFIG+=CONFIG_CRYPTO_CHACHA20_NEON
-  FILES:=$(LINUX_DIR)/arch/arm/crypto/chacha-neon.ko
-endef
-
-KernelPackage/crypto-lib-chacha20/armeb=$(KernelPackage/crypto-lib-chacha20/arm)
-
-define KernelPackage/crypto-lib-chacha20/aarch64
-  KCONFIG+=CONFIG_CRYPTO_CHACHA20_NEON
-  FILES+=$(LINUX_DIR)/arch/arm64/crypto/chacha-neon.ko
-endef
-
-define KernelPackage/crypto-lib-chacha20/mips32r2
-  KCONFIG+=CONFIG_CRYPTO_CHACHA_MIPS
-  FILES:=$(LINUX_DIR)/arch/mips/crypto/chacha-mips.ko
-endef
-
-ifeq ($(CONFIG_CPU_MIPS32_R2),y)
-  KernelPackage/crypto-lib-chacha20/$(ARCH)=\
-	  $(KernelPackage/crypto-lib-chacha20/mips32r2)
-endif
-
-ifdef KernelPackage/crypto-lib-chacha20/$(ARCH)
-  KernelPackage/crypto-lib-chacha20/$(CRYPTO_TARGET)=\
-	  $(KernelPackage/crypto-lib-chacha20/$(ARCH))
-endif
-
 $(eval $(call KernelPackage,crypto-lib-chacha20))
 
 
@@ -622,32 +586,9 @@ define KernelPackage/crypto-lib-curve25519
   KCONFIG:=CONFIG_CRYPTO_LIB_CURVE25519
   HIDDEN:=1
   FILES:= \
-	$(LINUX_DIR)/lib/crypto/libcurve25519.ko \
-	$(LINUX_DIR)/lib/crypto/libcurve25519-generic.ko
+	$(LINUX_DIR)/lib/crypto/libcurve25519.ko
   $(call AddDepends/crypto,+kmod-crypto-kpp)
 endef
-
-ifndef CONFIG_TARGET_uml
-define KernelPackage/crypto-lib-curve25519/x86_64
-  KCONFIG+=CONFIG_CRYPTO_CURVE25519_X86
-  FILES+=$(LINUX_DIR)/arch/x86/crypto/curve25519-x86_64.ko
-endef
-endif
-
-define KernelPackage/crypto-lib-curve25519/arm-neon
-  KCONFIG+=CONFIG_CRYPTO_CURVE25519_NEON
-  FILES+=$(LINUX_DIR)/arch/arm/crypto/curve25519-neon.ko
-endef
-
-ifeq ($(ARCH)-$(CONFIG_KERNEL_MODE_NEON),arm-y)
-  KernelPackage/crypto-lib-curve25519/$(CRYPTO_TARGET)=\
-	  $(KernelPackage/crypto-lib-curve25519/arm-neon)
-endif
-
-ifdef KernelPackage/crypto-lib-curve25519/$(ARCH)
-  KernelPackage/crypto-lib-curve25519/$(CRYPTO_TARGET)=\
-	  $(KernelPackage/crypto-lib-curve25519/$(ARCH))
-endif
 
 $(eval $(call KernelPackage,crypto-lib-curve25519))
 
@@ -659,39 +600,6 @@ define KernelPackage/crypto-lib-poly1305
   FILES:=$(LINUX_DIR)/lib/crypto/libpoly1305.ko
   $(call AddDepends/crypto,+kmod-crypto-hash)
 endef
-
-ifndef CONFIG_TARGET_uml
-define KernelPackage/crypto-lib-poly1305/x86_64
-  KCONFIG+=CONFIG_CRYPTO_POLY1305_X86_64
-  FILES+=$(LINUX_DIR)/arch/x86/crypto/poly1305-x86_64.ko
-endef
-endif
-
-define KernelPackage/crypto-lib-poly1305/arm
-  KCONFIG+=CONFIG_CRYPTO_POLY1305_ARM
-  FILES:=$(LINUX_DIR)/arch/arm/crypto/poly1305-arm.ko
-endef
-
-KernelPackage/crypto-lib-poly1305/armeb=$(KernelPackage/crypto-lib-poly1305/arm)
-
-define KernelPackage/crypto-lib-poly1305/aarch64
-  KCONFIG+=CONFIG_CRYPTO_POLY1305_NEON
-  FILES:=$(LINUX_DIR)/arch/arm64/crypto/poly1305-neon.ko
-endef
-
-define KernelPackage/crypto-lib-poly1305/mips
-  KCONFIG+=CONFIG_CRYPTO_POLY1305_MIPS
-  FILES:=$(LINUX_DIR)/arch/mips/crypto/poly1305-mips.ko
-endef
-
-KernelPackage/crypto-lib-poly1305/mipsel=$(KernelPackage/crypto-lib-poly1305/mips)
-KernelPackage/crypto-lib-poly1305/mips64=$(KernelPackage/crypto-lib-poly1305/mips)
-KernelPackage/crypto-lib-poly1305/mips64el=$(KernelPackage/crypto-lib-poly1305/mips)
-
-ifdef KernelPackage/crypto-lib-poly1305/$(ARCH)
-  KernelPackage/crypto-lib-poly1305/$(CRYPTO_TARGET)=\
-	  $(KernelPackage/crypto-lib-poly1305/$(ARCH))
-endif
 
 $(eval $(call KernelPackage,crypto-lib-poly1305))
 
