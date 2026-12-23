@@ -1,22 +1,25 @@
 # Public source identity
 
-Firmware revision: r0-bb295718
+Firmware revision: r0-fd8ca842
 
-Public release tag:
+Release tag:
 
-    v0.1.0-rc3
+    v0.1.0-rc4
 
-Release source commit:
+Exact firmware build source commit:
 
-    7137de4c6688f02eef437a981852d0e3ad88c717
+    fd8ca842e4cea5741d33b2ca0d7c1a804c8e5fb5
 
-Release source tree:
+Exact firmware build source tree:
 
-    cdc06dd50755de9d9f9037a41bab19f676ff0038
+    2c77aefb143b361561faa71065e858a62f57d55d
 
-The release tag identifies the published source
-snapshot associated with RC03.
+The release tag identifies the exact source
+snapshot used to build RC04.
 
-Subsequent documentation changes on the main branch
-do not change the published firmware artifacts or
-the release tag.
+The public main branch additionally contains release
+documentation. Its commit and tree may therefore differ
+from the exact firmware build source.
+
+Subsequent documentation changes do not change the
+published firmware artifacts or their source identity.

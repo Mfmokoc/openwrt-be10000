@@ -82,3 +82,16 @@ established.
 
 Users must independently verify that their hardware
 is the XIAOMI BE10000 RC01 revision before installation.
+
+## RC04 hardware qualification
+
+Wireless Backports have been updated to 7.2-r83.
+
+PPE, EDMA and Direct Switch integration has been updated.
+
+Native sysupgrade and runtime verification passed on
+Xiaomi BE10000 RC01 with firmware r0-fd8ca842.
+
+Factory installation of the final RC04 image was not
+retested on hardware. Full line-rate Ethernet performance
+and extended EDMA teardown qualification are not guaranteed.

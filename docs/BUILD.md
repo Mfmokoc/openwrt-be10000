@@ -1,9 +1,9 @@
 # XIAOMI BE10000 RC03 — Building from source
 
 > [!IMPORTANT]
-> For the corrected r0-bb295718 firmware, use the
+> For the corrected r0-fd8ca842 firmware, use the
 > config.buildinfo and feeds.buildinfo files distributed
-> with release v0.1.0-rc3 together with the exact source
+> with release v0.1.0-rc4 together with the exact source
 > commit documented in PUBLIC-SOURCE-IDENTITY.md.
 
 

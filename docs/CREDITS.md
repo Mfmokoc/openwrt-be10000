@@ -67,3 +67,19 @@ revision and specific component provenance.
 
 Original copyright and license notices are retained
 in package/diskman-feed.
+
+## Additional RC04 references
+
+- 2Grey / awg-openwrt
+  https://github.com/2Grey/awg-openwrt
+
+- Slava-Shchipunov / awg-openwrt
+  https://github.com/Slava-Shchipunov/awg-openwrt
+
+- AmneziaWG development community.
+
+- XWRT 26.12.20, consulted as a technical reference
+  for flowtable behavior.
+
+See SOURCE-PROVENANCE.md for the distinction between
+incorporated source code and technical references.

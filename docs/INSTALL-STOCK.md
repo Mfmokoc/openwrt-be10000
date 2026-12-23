@@ -1,7 +1,7 @@
 Supported hardware: XIAOMI BE10000 RC01 only.
 
 > [!IMPORTANT]
-> Current release: RC03, r0-bb295718.
+> Current release: RC04, r0-fd8ca842.
 > Native LuCI sysupgrade has been verified on BE10000 RC01.
 > See KNOWN-ISSUES.md for qualification limits.
 Firmware base: OpenWrt 25.12 SNAPSHOT.
@@ -32,7 +32,7 @@ The installer does not reboot the router.
 
 ## Installation kit
 
-BE10000-r0-bb295718-installer.tar
+BE10000-r0-fd8ca842-installer.tar
 
 Trusted archive SHA256:
 

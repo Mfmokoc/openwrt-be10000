@@ -1,13 +1,13 @@
 # XIAOMI BE10000 RC01 — Installation from OpenWrt
 
 > [!IMPORTANT]
-> Current release: RC03, r0-bb295718.
+> Current release: RC04, r0-fd8ca842.
 > Native LuCI sysupgrade has been verified on BE10000 RC01.
 > See KNOWN-ISSUES.md for qualification limits.
 
 Firmware: OpenWrt 25.12 SNAPSHOT
 Kernel: Linux 6.18.64
-Release: RC03 / r0-bb295718
+Release: RC04 / r0-fd8ca842
 
 > [!WARNING]
 > Only the XIAOMI BE10000 RC01 hardware revision is
@@ -45,7 +45,7 @@ Use the complete verified installation kit.
 
 Download the following archive from the GitHub release:
 
-    BE10000-r0-bb295718-installer.tar
+    BE10000-r0-fd8ca842-installer.tar
 
 Expected archive SHA256:
 
@@ -62,7 +62,7 @@ Transfer the archive to /tmp using SCP or SFTP.
 For example, from a computer with SSH access to the
 router and a local copy of the installer:
 
-    scp BE10000-r0-bb295718-installer.tar root@192.168.1.1:/tmp/
+    scp BE10000-r0-fd8ca842-installer.tar root@192.168.1.1:/tmp/
 
 Replace 192.168.1.1 with the actual router address.
 
@@ -105,7 +105,7 @@ Run the following block as root:
     set -eu
     cd /tmp
 
-    ARCHIVE=BE10000-r0-bb295718-installer.tar
+    ARCHIVE=BE10000-r0-fd8ca842-installer.tar
     ARCHIVE_SHA=c04f3cb3ebe63bf71c046293497a79c7301c50446a45845fa3b9ef99fdb95790
     MANIFEST_SHA=d17207fd693b8590fbe403f74f5b98c4629fe9bd916e84a08aaa14be42fe4fb0
     IMAGE=openwrt-qualcommbe-ipq95xx-xiaomi_be10000-squashfs-factory.ubi

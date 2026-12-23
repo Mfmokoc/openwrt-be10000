@@ -1,60 +1,108 @@
-# BE10000 package repositories
+# Xiaomi BE10000 RC04 — Packages
 
-RC03 automatically configures its signed APK
-repositories.
+> The signed RC04 firmware-specific APK repository is published.
 
-## Firmware-specific repository
+## Package management
 
-https://raw.githubusercontent.com/Mfmokoc/openwrt-be10000-packages/main/releases/r0-bb295718/packages.adb
+- Package manager: APK.
+- Architecture: aarch64_cortex-a53.
+- Target: qualcommbe/ipq95xx.
+- Kernel: Linux 6.18.64.
 
-Firmware revision:
+The project uses signed firmware-specific repositories
+for kernel modules and ABI-dependent packages.
 
-    r0-bb295718
+Kernel modules must match the running firmware ABI.
+Do not mix kernel modules from different firmware releases.
 
-Kernel ABI:
+Do not disable package signature verification or force
+installation across incompatible kernel ABIs.
 
-    6.18.64~07ca10d921c9cdc149219087c69fbc01-r1
+## RC04 repository
 
-Architecture:
+The final repository URL, kernel ABI, package counts
+and package versions will be recorded after complete
+build and repository verification.
 
-    aarch64_cortex-a53
+## Optional packages
 
-The RC03 firmware-specific repository contains
-123 APK packages, including 99 kernel module packages.
+The following packages are selected for optional
+installation in the RC04 build configuration.
+
+They are not selected for inclusion in the default
+firmware image. Runtime compatibility remains subject
+to qualification.
+
+### Docker and container management
+
+- dockerd
+- docker
+- containerd
+- runc
+- docker-compose
+- luci-app-dockerman
+- libseccomp
+
+### AmneziaWG and WireGuard
+
+- kmod-amneziawg
+- amneziawg-tools
+- luci-proto-amneziawg
+- kmod-wireguard
+- wireguard-tools
+- luci-proto-wireguard
+
+### Additional networking modules
+
+- kmod-nf-socket
+- kmod-nft-socket
+- kmod-inet-diag
+- kmod-netlink-diag
+- kmod-nfnetlink-queue
+- kmod-nft-queue
+
+### Container networking dependencies
+
+- kmod-veth
+- kmod-br-netfilter
+- kmod-ipt-nat
+- kmod-ipt-nat6
+- kmod-ipt-physdev
+- kmod-ipt-extra
+- kmod-ipt-conntrack
+- kmod-nf-ipvs
+- kmod-macvlan
+- kmod-ipvlan
+- kmod-vxlan
+- kmod-dummy
+- kmod-ipsec
+- kmod-udptunnel4
+- kmod-udptunnel6
+- iptables-mod-extra
+- iptables-mod-physdev
+- ip6tables-nft
 
 ## Common application repository
 
 https://raw.githubusercontent.com/Mfmokoc/openwrt-be10000-packages/main/common/25.12/aarch64_cortex-a53/packages.adb
 
-Provides independently maintained userspace applications
-and LuCI components, including Diskman, Yggdrasil,
-Yggdrasil Jumper, v2rayA and Xray.
+The common repository provides architecture-compatible
+application packages, including:
 
-Standard OpenWrt 25.12 architecture repositories remain
-available for additional applications and dependencies.
+- Diskman and LuCI integration.
+- Yggdrasil and LuCI integration.
+- Yggdrasil Jumper.
+- v2rayA and LuCI integration.
+- Xray and associated geodata.
 
-The project public signing key is included in the firmware.
-Managed repository configuration is synchronized following
-sysupgrade.
+Application dependencies must remain compatible with
+the installed firmware.
 
-## Usage
+## Historical firmware repositories
 
-    apk update
-    apk add iptables-nft
-    apk add kmod-nf-tproxy kmod-nft-tproxy kmod-tun
+RC03:
 
-For Yggdrasil:
-
-    apk add yggdrasil luci-proto-yggdrasil
-
-Do not install kernel modules from a different firmware
-revision, bypass signature checks or perform a blanket
-package upgrade.
-
-Package availability does not constitute runtime
-qualification of every application.
-
-## Previous releases
+https://raw.githubusercontent.com/Mfmokoc/openwrt-be10000-packages/main/releases/r0-fd8ca842/packages.adb
 
 RC02.1:
 
@@ -64,5 +112,5 @@ RC02:
 
 https://raw.githubusercontent.com/Mfmokoc/openwrt-be10000-packages/main/releases/r0-31149fe5/packages.adb
 
-Previous repository paths remain available for their
-respective firmware revisions.
+Historical repositories are retained for their matching
+firmware releases. They are not interchangeable.

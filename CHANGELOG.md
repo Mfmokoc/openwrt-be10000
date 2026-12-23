@@ -1,11 +1,59 @@
-# RC02 correction — r0-d3199913
+# Xiaomi BE10000 — Changelog
+
+## RC04 — r0-fd8ca842
+
+### Ethernet and hardware acceleration
+
+- Updated PPE/EDMA RX queue mapping and backpressure.
+- Added Direct Switch queue flushing before teardown.
+- Updated Direct Switch mapping to physical PCIe paths.
+- Integrated additional EDMA TX synchronization fixes.
+- Improved wired and wireless flowtable reconciliation.
+- Backported upstream flowtable teardown race fix.
+- Backported hardware-aware packet steering.
+
+### Wireless
+
+- Updated Wireless Backports from 7.2-r77 to 7.2-r83.
+- Integrated additional WDS and wireless lifecycle fixes.
+- Retained stable BE10000 radio mapping and board data.
+
+### Packages
+
+- Added six optional networking kernel module packages.
+- Added optional Docker and container networking support.
+- Added optional AmneziaWG 3.1 and WireGuard support.
+- Updated Linux 6.18 cryptographic package definitions
+  using upstream OpenWrt implementations.
+
+### Qualification
+
+- Complete firmware build: PASS.
+- Signed APK repository and dependency verification: PASS.
+- Native sysupgrade and boot confirmation: PASS.
+- User configuration and installed package preservation: PASS.
+- Extroot, swap and HTTPS runtime verification: PASS.
+- Factory installer static validation: PASS.
+- Factory installation of the final image: not retested.
+- Optional application runtime qualification: incomplete.
+
+## RC03 — r0-bb295718
+
+- Retained Linux 6.18.64.
+- Updated Wireless Backports to 7.2-r77.
+- Updated ath12k, mac80211 and cfg80211.
+- Integrated automatic EMC2305 fan control.
+- Improved supported sysupgrade and package recovery.
+- Retained signed ABI-compatible APK repositories.
+- Retained A/B installation and boot confirmation.
+- Native LuCI sysupgrade on the tested hardware: PASS.
+
+## RC02.1 — r0-d3199913
 
 - Embedded signed revision-specific and common repositories.
 - Added missing iptables-nft dependencies.
 - Verified package dependency resolution.
 - Retained Linux 6.18.64.
-
-# Xiaomi BE10000 — Changelog
 
 ## RC02 — r0-31149fe5
 

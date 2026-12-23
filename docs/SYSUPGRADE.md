@@ -1,6 +1,6 @@
 # BE10000 native sysupgrade
 
-Current release: RC03, r0-bb295718.
+Current release: RC04, r0-fd8ca842.
 
 Supported hardware: Xiaomi BE10000 RC01 only.
 

@@ -1,49 +1,107 @@
-# RC03 — r0-bb295718
+# Xiaomi BE10000 RC04 — Release notes
 
-Supported hardware: Xiaomi BE10000 RC01 only.
-
-Release:
-
-https://github.com/Mfmokoc/openwrt-be10000/releases/tag/v0.1.0-rc3
+> Release candidate v0.1.0-rc4, revision r0-fd8ca842.
 
 ## Platform
 
-- OpenWrt 25.12-SNAPSHOT.
+- Supported hardware: Xiaomi BE10000 RC01.
+- OpenWrt 25.12 SNAPSHOT.
 - Linux 6.18.64.
-- Wireless backports 7.2-r77.
-- Target qualcommbe/ipq95xx.
-- Architecture aarch64_cortex-a53.
-- APK package management.
+- Target: qualcommbe/ipq95xx.
+- Architecture: aarch64_cortex-a53.
+- Wireless Backports: 7.2-r83.
+- Package manager: APK.
 
-## Changes
+## Ethernet and hardware acceleration
 
+- Updated PPE and EDMA RX queue mapping and backpressure.
+- Improved wired and wireless flowtable device reconciliation.
+- Added Direct Switch queue flushing before ring teardown.
+- Updated Direct Switch mapping to physical PCIe paths.
+- Integrated additional EDMA TX synchronization fixes.
+- Backported upstream flowtable teardown race fix.
+- Backported hardware-aware packet steering.
+
+## Wireless
+
+- Updated Wireless Backports from 7.2-r77 to 7.2-r83.
 - Updated ath12k, mac80211 and cfg80211.
-- Integrated PPE Direct Switch compatibility changes.
-- Retained stable three-radio mapping.
-- Integrated automatic EMC2305 fan control.
-- Updated Xiaomi hardware management.
-- Retained RGB LED and NFC management.
-- Improved sysupgrade and package recovery.
-- Retained signed firmware-specific APK repositories.
-- Retained the independent common application repository.
-- Retained inactive-slot factory installation.
-- Retained native current-slot NAND sysupgrade.
-- Retained automatic boot confirmation.
+- Integrated additional WDS and wireless lifecycle fixes.
+- Retained BE10000-specific board data and radio mapping.
+- Retained existing channel availability.
 
-## Qualification
+## Additional networking packages
 
-- Firmware build: PASS.
-- Artifact integrity: PASS.
-- LuCI sysupgrade: PASS.
-- Automatic boot confirmation: PASS.
-- External overlay operation: PASS.
-- Swap operation: PASS.
-- Package recovery: PASS.
-- Automatic fan control: PASS.
+- kmod-nf-socket
+- kmod-nft-socket
+- kmod-inet-diag
+- kmod-netlink-diag
+- kmod-nfnetlink-queue
+- kmod-nft-queue
 
-Qualification applies to the tested hardware and
-upgrade scenario.
+## Optional application support
 
-RC03 remains a release candidate.
+The build configuration includes optional packages for:
 
-See KNOWN-ISSUES.md for remaining limitations.
+- Docker Engine and Docker CLI.
+- containerd and runc.
+- Docker Compose.
+- LuCI Docker management.
+- AmneziaWG 3.1.
+- WireGuard.
+- Additional container networking dependencies.
+
+These components are not selected for inclusion in the
+default firmware image.
+
+## Linux 6.18 compatibility
+
+Updated cryptographic kernel package definitions using
+upstream OpenWrt implementations:
+
+- ChaCha20
+- ChaCha20Poly1305
+- Curve25519
+- Poly1305
+- MD5
+- SHA1
+
+## Retained platform functionality
+
+- Xiaomi A/B firmware architecture.
+- Inactive-slot factory installer.
+- Native current-slot sysupgrade.
+- Automatic boot confirmation.
+- Signed firmware-specific APK repositories.
+- External storage support.
+- Automatic EMC2305 fan control.
+- RGB LED and NFC management.
+
+## Qualification status
+
+Passed:
+
+- Complete firmware build and artifact integrity.
+- Kernel ABI and signed APK repository verification.
+- Optional package dependency resolution.
+- Native sysupgrade and automatic boot confirmation.
+- Preservation of user configuration and all 268 installed
+  packages, including the expected base-files revision update.
+- Extroot and swap runtime verification.
+- HTTPS and signed APK repository access.
+- Factory installer static validation.
+
+All five installer components are byte-identical to
+the previously tested RC03 installer components.
+
+Limitations:
+
+- Factory installation of the final RC04 image was not retested.
+- Direct stock installation and automatic rollback are not
+  fully qualified.
+- Full line-rate Ethernet performance is not guaranteed.
+- Extended EDMA teardown qualification remains incomplete.
+- Docker, AmneziaWG and WireGuard runtime qualification
+  remains incomplete.
+
+The results apply only to the tested hardware and scenarios.

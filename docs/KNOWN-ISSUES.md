@@ -9,10 +9,10 @@ hardware revision identifier.
 
 ## Current release
 
-- Firmware: RC03, r0-bb295718.
+- Firmware: RC04, r0-fd8ca842.
 - OpenWrt: 25.12-SNAPSHOT.
 - Linux: 6.18.64.
-- Wireless backports: 7.2-r77.
+- Wireless backports: 7.2-r83.
 
 RC03 remains a release candidate.
 
@@ -97,3 +97,16 @@ runtime compatibility of every application.
 
 Historical qualification results remain associated
 with their respective firmware releases.
+
+## RC04 development status
+
+RC04 includes additional Ethernet, Direct Switch and
+wireless integration changes.
+
+Their effect on Ethernet throughput and WAN upload
+performance has not yet been established.
+
+Docker and AmneziaWG packages are optional additions.
+Runtime compatibility has not yet been qualified.
+
+RC03 remains the latest qualified public release.
