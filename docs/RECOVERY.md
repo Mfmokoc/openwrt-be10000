@@ -14,7 +14,7 @@ that the newly installed firmware can boot.
 
 ## Automatic boot confirmation
 
-RC02 automatically confirms a healthy trial boot.
+RC03 automatically confirms a healthy trial boot.
 Manual confirmation is not required.
 
 Older RC01 firmware still requires manual confirmation
@@ -112,7 +112,7 @@ Reconnect using the LAN address of the selected firmware.
     cat /etc/openwrt_release
     /usr/sbin/be10000-bootconfirm status
 
-RC02 confirms the boot automatically.
+RC03 confirms the boot automatically.
 
 If returning to older RC01 firmware in trial mode,
 verify normal operation, then confirm before the deadline:
@@ -121,7 +121,7 @@ verify normal operation, then confirm before the deadline:
     /usr/sbin/be10000-bootconfirm check &&
         /usr/sbin/be10000-bootconfirm confirm
 
-This compatibility step is not required by RC02.
+This compatibility step is not required by RC03.
 
 ## Failed installation
 

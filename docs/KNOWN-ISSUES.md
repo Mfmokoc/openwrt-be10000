@@ -4,91 +4,96 @@
 
 Xiaomi BE10000 hardware revision RC01 only.
 
-RC02 is the firmware release identifier, not a
+RC03 is the firmware release identifier, not a
 hardware revision identifier.
 
-## Qualification
+## Current release
 
-The final r0-31149fe5 build has passed image,
-package, installer and source integrity checks.
+- Firmware: RC03, r0-bb295718.
+- OpenWrt: 25.12-SNAPSHOT.
+- Linux: 6.18.64.
+- Wireless backports: 7.2-r77.
 
-The final firmware has passed hardware testing of
-inactive-slot factory installation, automatic boot
-confirmation and native current-slot sysupgrade.
+RC03 remains a release candidate.
 
-Hardware qualification is limited to the tested
-installation and upgrade scenarios.
+## Hardware qualification
+
+The final RC03 firmware successfully completed a
+real-world LuCI sysupgrade on Xiaomi BE10000 RC01.
+
+Runtime verification confirmed a healthy boot state,
+active external overlay, active swap and successful
+package recovery.
+
+Inactive-slot installation and NAND readback
+verification were demonstrated during preceding
+development builds.
+
+These results apply to the tested scenarios and do
+not constitute exhaustive hardware qualification.
 
 ## Ethernet
 
-A LAN4 carrier recovery failure was observed after
-network reconfiguration during RC02 testing.
+Ethernet throughput, WAN upload performance and
+EDMA teardown remain areas for further investigation.
 
-The root cause has not been conclusively established.
+The root cause of the observed throughput limitations
+has not been conclusively established.
 
-Asymmetric WAN throughput and TCP retransmissions
-remain under investigation.
+A carrier recovery failure was observed during
+earlier RC02 testing. Its root cause was not
+conclusively established.
 
 ## Wireless
 
-All three radios operated simultaneously during
-testing of the preceding RC02 build.
-
-Reduced and unstable 2.4 GHz throughput was observed.
+Simultaneous operation of all three radios has
+been tested.
 
 No channel restrictions have been introduced as
-a workaround.
+a workaround for earlier throughput observations.
+
+Performance depends on radio conditions, channel
+configuration and client capabilities.
 
 ## External storage
 
-Extroot and external rootfs are supported by the
-underlying OpenWrt storage architecture.
+Extroot operation has been verified on RC03.
 
-RC02 includes post-upgrade fstab preservation and
-temporary Extroot deactivation.
+Physical disconnection of external storage and
+all possible storage failure recovery scenarios
+have not been exhaustively qualified.
 
-Hardware qualification with an active Extroot remains
-pending. Recovery from multiple simultaneous
-configuration restore failures is not guaranteed.
-
-Do not reuse an old overlay containing incompatible
-packages, libraries or package database state.
+Do not reuse incompatible overlay contents,
+kernel modules or package database state.
 
 ## Installation and rollback
 
-Inactive-slot installation and native current-slot
-sysupgrade were demonstrated on r0-31149fe5.
+Native current-slot sysupgrade has been verified.
 
-Both operations completed with automatic boot
-confirmation without manual user intervention.
+Direct installation from stock firmware and
+automatic rollback still require dedicated
+hardware qualification.
 
-The original installer archive ownership was corrected
-after testing. All installer component contents remain
-identical to those used during hardware testing.
+Recovery from every possible installation or
+upgrade failure is not guaranteed.
 
-Direct stock installation and automatic rollback
-still require dedicated hardware qualification.
+## Hardware management
 
-## NFC and LEDs
-
-Donor-based NFC management is included.
-Final hardware qualification remains pending.
+RGB LED management, NFC management and automatic
+EMC2305 fan control have been implemented and
+verified on the tested hardware.
 
 ## Localization
 
 English is the default LuCI language.
 Additional translations are installed separately.
 
-## Corrected RC02 revision r0-d3199913
+## Package compatibility
 
-The new revision introduces a different kernel ABI.
+Kernel modules must match the running kernel ABI.
 
-Package dependency resolution, signed repository access
-and firmware integrity have been verified in software.
-Final hardware qualification remains pending.
+Package dependency resolution does not guarantee
+runtime compatibility of every application.
 
-A migration attempt from RC01 with active Extroot did not
-complete. This migration scenario remains unqualified.
-
-Application runtime compatibility and automatic rollback
-are not guaranteed by package dependency checks.
+Historical qualification results remain associated
+with their respective firmware releases.

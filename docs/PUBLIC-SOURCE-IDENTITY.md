@@ -1,19 +1,22 @@
 # Public source identity
 
-Firmware revision: r0-d3199913
+Firmware revision: r0-bb295718
 
-Development source commit:
+Public release tag:
 
-    d3199913e9e9e84c9c21ed806d23ec28c2ed5209
+    v0.1.0-rc3
 
-Equivalent public source commit:
+Release source commit:
 
-    8dce445bcf161b5f3a4c325a18d1850f25614459
+    7137de4c6688f02eef437a981852d0e3ad88c717
 
-Identical Git source tree:
+Release source tree:
 
-    f390191e32e9833f4d1b36addc605dad9a9a114a
+    cdc06dd50755de9d9f9037a41bab19f676ff0038
 
-The public commit contains the exact tracked source tree
-of the firmware build, with public repository ancestry.
-Documentation changes are maintained separately.
+The release tag identifies the published source
+snapshot associated with RC03.
+
+Subsequent documentation changes on the main branch
+do not change the published firmware artifacts or
+the release tag.

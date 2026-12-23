@@ -46,7 +46,9 @@ hardware with three configured radios.
 Wireless devices and default AP interfaces are disabled
 on a fresh installation.
 
-Extended wireless performance qualification is pending.
+Simultaneous operation of all three radios has been tested.
+Exhaustive qualification across all channel and client
+combinations has not been established.
 
 ## Ethernet and LEDs
 
@@ -54,14 +56,22 @@ LAN and WAN connectivity have been demonstrated.
 Ethernet hardware flow offload was demonstrated during
 development qualification.
 
-Upload performance and TCP retransmissions require
-further investigation.
+Ethernet throughput, WAN upload performance and EDMA
+teardown require further investigation.
 
 The firmware includes Ethernet port LEDs, front WAN
 activity indication, and decorative RGB lighting.
 
 The integrated RGB controller supports light, breath,
 cycle, rainbow, star, and disabled states.
+
+## Fan control and NFC
+
+Automatic EMC2305 fan control, PWM adjustment and RPM
+monitoring have been implemented and verified.
+
+NFC management and decorative RGB lighting have also
+been verified on the tested hardware.
 
 ## Hardware identification limitation
 

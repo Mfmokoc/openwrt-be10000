@@ -1,9 +1,9 @@
 Supported hardware: XIAOMI BE10000 RC01 only.
 
 > [!IMPORTANT]
-> Current corrected release: r0-d3199913.
-> Hardware test results referring to r0-31149fe5 apply to the preceding build.
-> Final hardware qualification of r0-d3199913 remains pending.
+> Current release: RC03, r0-bb295718.
+> Native LuCI sysupgrade has been verified on BE10000 RC01.
+> See KNOWN-ISSUES.md for qualification limits.
 Firmware base: OpenWrt 25.12 SNAPSHOT.
 Linux kernel: 6.18.64.
 
@@ -32,15 +32,15 @@ The installer does not reboot the router.
 
 ## Installation kit
 
-BE10000-RC02-r0-d3199913-installer.tar
+BE10000-r0-bb295718-installer.tar
 
 Trusted archive SHA256:
 
-22a55b329174db82d7d8e47992695ba314d43a0ea2926c03ae33f747165ab69c
+c04f3cb3ebe63bf71c046293497a79c7301c50446a45845fa3b9ef99fdb95790
 
 Trusted SHA256SUMS SHA256:
 
-797359953514cc5d885285790ab06fa35d063d36b44956c9e2d7e57b947c5dee
+d17207fd693b8590fbe403f74f5b98c4629fe9bd916e84a08aaa14be42fe4fb0
 
 Obtain these expected checksums from a trusted source
 independent of the transferred archive.
@@ -88,7 +88,7 @@ confirmation of the expected boot target.
 
 ## First boot
 
-RC02 automatically confirms a healthy firmware boot.
+RC03 automatically confirms a healthy firmware boot.
 No manual boot confirmation command is required.
 
 Optional diagnostics:
@@ -102,9 +102,9 @@ Installation directly from Xiaomi stock firmware has not yet been demonstrated o
 This procedure remains experimental.
 
 
-## RC02 qualification notice
+## RC03 qualification notice
 
-The corrected r0-d3199913 installer archive has passed
+The RC03 installer archive has passed
 software integrity verification.
 
 Direct installation from stock firmware remains

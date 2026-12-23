@@ -1,13 +1,13 @@
 # XIAOMI BE10000 RC01 — Installation from OpenWrt
 
 > [!IMPORTANT]
-> Current corrected release: r0-d3199913.
-> Hardware test results referring to r0-31149fe5 apply to the preceding build.
-> Final hardware qualification of r0-d3199913 remains pending.
+> Current release: RC03, r0-bb295718.
+> Native LuCI sysupgrade has been verified on BE10000 RC01.
+> See KNOWN-ISSUES.md for qualification limits.
 
 Firmware: OpenWrt 25.12 SNAPSHOT
 Kernel: Linux 6.18.64
-Release: RC02 / r0-d3199913
+Release: RC03 / r0-bb295718
 
 > [!WARNING]
 > Only the XIAOMI BE10000 RC01 hardware revision is
@@ -45,15 +45,15 @@ Use the complete verified installation kit.
 
 Download the following archive from the GitHub release:
 
-    BE10000-RC02-r0-d3199913-installer.tar
+    BE10000-r0-bb295718-installer.tar
 
 Expected archive SHA256:
 
-    22a55b329174db82d7d8e47992695ba314d43a0ea2926c03ae33f747165ab69c
+    c04f3cb3ebe63bf71c046293497a79c7301c50446a45845fa3b9ef99fdb95790
 
 Expected installation manifest SHA256:
 
-    797359953514cc5d885285790ab06fa35d063d36b44956c9e2d7e57b947c5dee
+    d17207fd693b8590fbe403f74f5b98c4629fe9bd916e84a08aaa14be42fe4fb0
 
 ### 2. Transfer the archive to the router
 
@@ -62,7 +62,7 @@ Transfer the archive to /tmp using SCP or SFTP.
 For example, from a computer with SSH access to the
 router and a local copy of the installer:
 
-    scp BE10000-RC02-r0-d3199913-installer.tar root@192.168.1.1:/tmp/
+    scp BE10000-r0-bb295718-installer.tar root@192.168.1.1:/tmp/
 
 Replace 192.168.1.1 with the actual router address.
 
@@ -105,9 +105,9 @@ Run the following block as root:
     set -eu
     cd /tmp
 
-    ARCHIVE=BE10000-RC02-r0-d3199913-installer.tar
-    ARCHIVE_SHA=22a55b329174db82d7d8e47992695ba314d43a0ea2926c03ae33f747165ab69c
-    MANIFEST_SHA=797359953514cc5d885285790ab06fa35d063d36b44956c9e2d7e57b947c5dee
+    ARCHIVE=BE10000-r0-bb295718-installer.tar
+    ARCHIVE_SHA=c04f3cb3ebe63bf71c046293497a79c7301c50446a45845fa3b9ef99fdb95790
+    MANIFEST_SHA=d17207fd693b8590fbe403f74f5b98c4629fe9bd916e84a08aaa14be42fe4fb0
     IMAGE=openwrt-qualcommbe-ipq95xx-xiaomi_be10000-squashfs-factory.ubi
 
     test -f "$ARCHIVE"
@@ -162,9 +162,9 @@ Stop if any command fails.
 
 ### 5. Run read-only installer checks
 
-    /tmp/be10000-install status 797359953514cc5d885285790ab06fa35d063d36b44956c9e2d7e57b947c5dee
+    /tmp/be10000-install status d17207fd693b8590fbe403f74f5b98c4629fe9bd916e84a08aaa14be42fe4fb0
 
-    /tmp/be10000-install check 797359953514cc5d885285790ab06fa35d063d36b44956c9e2d7e57b947c5dee
+    /tmp/be10000-install check d17207fd693b8590fbe403f74f5b98c4629fe9bd916e84a08aaa14be42fe4fb0
 
 Expected results include:
 
@@ -190,7 +190,7 @@ The installer selects the target automatically.
 WARNING: The following command overwrites the
 inactive firmware slot. Maintain stable power.
 
-    /tmp/be10000-install install 797359953514cc5d885285790ab06fa35d063d36b44956c9e2d7e57b947c5dee
+    /tmp/be10000-install install d17207fd693b8590fbe403f74f5b98c4629fe9bd916e84a08aaa14be42fe4fb0
 
 Expected final results:
 
@@ -216,7 +216,7 @@ result and boot flags, then reboot the router.
 
     reboot
 
-RC02 automatically confirms a healthy firmware boot
+RC03 automatically confirms a healthy firmware boot
 after late-boot health checks.
 
 No manual boot confirmation command is required.
@@ -230,17 +230,17 @@ The expected final state is boot_state=confirmed.
 The boot trial deadline is 600 seconds. Automatic
 rollback remains subject to its safety conditions.
 
-## RC02 qualification notice
+## RC03 qualification notice
 
-The corrected r0-d3199913 installer archive has passed
+The RC03 installer archive has passed
 software integrity verification.
 
-Inactive-slot installation from a confirmed project
-OpenWrt firmware and subsequent automatic boot
-confirmation have passed hardware testing.
+Inactive-slot installation, NAND readback and automatic
+boot confirmation were demonstrated during preceding
+development builds.
 
-The installer archive was subsequently repacked
-with root ownership without changing its contents.
+The final RC03 firmware was hardware-tested through
+native LuCI sysupgrade.
 
 Do not install while external storage or swap is
 in active use. Any storage shutdown procedure must

@@ -1,32 +1,41 @@
 # BE10000 package repositories
 
-The corrected RC02 firmware configures its signed APK
-repositories automatically.
+RC03 automatically configures its signed APK
+repositories.
 
 ## Firmware-specific repository
 
-https://raw.githubusercontent.com/Mfmokoc/openwrt-be10000-packages/main/releases/r0-d3199913/packages.adb
+https://raw.githubusercontent.com/Mfmokoc/openwrt-be10000-packages/main/releases/r0-bb295718/packages.adb
 
-Kernel:
+Firmware revision:
 
-    6.18.64~22a6af2ea0a77b89da91800655bc44f2-r1
+    r0-bb295718
 
-This repository provides 259 APK packages, including
-95 kernel module packages.
+Kernel ABI:
+
+    6.18.64~07ca10d921c9cdc149219087c69fbc01-r1
+
+Architecture:
+
+    aarch64_cortex-a53
+
+The RC03 firmware-specific repository contains
+123 APK packages, including 99 kernel module packages.
 
 ## Common application repository
 
 https://raw.githubusercontent.com/Mfmokoc/openwrt-be10000-packages/main/common/25.12/aarch64_cortex-a53/packages.adb
 
 Provides independently maintained userspace applications
-and LuCI components, including Diskman and Yggdrasil.
+and LuCI components, including Diskman, Yggdrasil,
+Yggdrasil Jumper, v2rayA and Xray.
 
 Standard OpenWrt 25.12 architecture repositories remain
 available for additional applications and dependencies.
 
 The project public signing key is included in the firmware.
-The managed repository configuration is updated on first
-boot following sysupgrade.
+Managed repository configuration is synchronized following
+sysupgrade.
 
 ## Usage
 
@@ -34,23 +43,26 @@ boot following sysupgrade.
     apk add iptables-nft
     apk add kmod-nf-tproxy kmod-nft-tproxy kmod-tun
 
-For the project's Yggdrasil version:
+For Yggdrasil:
 
-    apk add yggdrasil=0.5.15-r1 luci-proto-yggdrasil
+    apk add yggdrasil luci-proto-yggdrasil
 
 Do not install kernel modules from a different firmware
 revision, bypass signature checks or perform a blanket
 package upgrade.
 
-Package dependency resolution has passed on an extracted
-r0-d3199913 firmware filesystem. This does not constitute
-runtime qualification of every application.
+Package availability does not constitute runtime
+qualification of every application.
 
-## Previous RC02 revision
+## Previous releases
 
-The previous r0-31149fe5 unified index is available at:
+RC02.1:
+
+https://raw.githubusercontent.com/Mfmokoc/openwrt-be10000-packages/main/releases/r0-d3199913/packages.adb
+
+RC02:
 
 https://raw.githubusercontent.com/Mfmokoc/openwrt-be10000-packages/main/releases/r0-31149fe5/packages.adb
 
-Previous repository paths remain available for compatibility.
-The earlier revision does not contain all new kernel modules.
+Previous repository paths remain available for their
+respective firmware revisions.

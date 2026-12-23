@@ -1,83 +1,66 @@
-# OpenWrt sysupgrade
+# BE10000 native sysupgrade
 
-> [!IMPORTANT]
-> Current corrected release: r0-d3199913.
-> Hardware test results referring to r0-31149fe5 apply to the preceding build.
-> Final hardware qualification of r0-d3199913 remains pending.
+Current release: RC03, r0-bb295718.
 
 Supported hardware: Xiaomi BE10000 RC01 only.
 
-Firmware revision: r0-d3199913
-Linux: 6.18.64
-
-## Upgrade image
-
-openwrt-qualcommbe-ipq95xx-xiaomi_be10000-squashfs-sysupgrade.bin
-
-SHA256:
-
-a9d9f73386cb00bfe0514fb3ebe53f75aebb7ad9626d2d404fb0e6509fae19e5
-
 ## Upgrade architecture
 
-RC02 uses the native OpenWrt NAND upgrade framework.
+RC03 uses the native OpenWrt NAND sysupgrade framework
+with BE10000-specific platform integration.
 
-The device-specific implementation upgrades the
-currently running firmware slot while preserving
-the alternate slot.
+Native sysupgrade updates the currently active firmware
+slot. The inactive firmware slot is not the upgrade target.
 
-This differs from the factory installer, which
-writes the inactive slot.
+The factory installer and native sysupgrade are different
+installation mechanisms. Their firmware images are not
+interchangeable.
 
-A verified bootable alternate slot is required.
+Preservation of the inactive slot does not guarantee
+automatic rollback.
 
-The upgrade implementation of the currently installed
-firmware determines how an upgrade is performed.
+## Upgrade procedure
 
-Do not assume that older firmware implements the
-RC02 upgrade procedure.
+- Verify the hardware revision and current firmware.
+- Download the release squashfs-sysupgrade.bin image.
+- Verify its published SHA256 checksum.
+- Back up important configuration and user data.
+- Use the standard LuCI firmware upgrade interface.
+- Retain configuration when upgrading a compatible
+  existing installation.
+- Do not bypass image compatibility checks.
+- Allow the upgrade and subsequent initialization to
+  complete without interrupting power.
 
-## Configuration and external storage
+## External storage and packages
 
-Back up user settings, installed package information,
-custom scripts and external storage configuration.
+RC03 supports sysupgrade with compatible external
+overlay configurations and package recovery.
 
-Preserving settings does not preserve all installed
-packages or guarantee compatibility of an old overlay.
+Kernel modules must match the new firmware ABI.
+Use the signed repositories associated with the
+running firmware revision.
 
-The intended first boot after sysupgrade uses the
-internal overlay.
-
-The original fstab is preserved when active Extroot
-entries are disabled by the post-restore helper.
-
-The normal backup location is:
-
-    /etc/be10000-fstab.pre-sysupgrade
-
-Compatible Extroot configuration must be reviewed
-and restored manually.
-
-No automatic external storage cleanup or package
-migration is performed.
+Maintain independent backups of important data.
+Do not disconnect mounted external storage.
 
 ## Qualification status
 
-Native current-slot sysupgrade and automatic boot
-confirmation were demonstrated on r0-31149fe5.
+The final RC03 firmware successfully completed native
+LuCI sysupgrade on Xiaomi BE10000 RC01 with active Extroot.
 
-A synthetic enabled Extroot entry with a nonexistent
-UUID was restored and automatically disabled.
-The original fstab was preserved byte for byte.
+Runtime verification confirmed automatic boot confirmation,
+active external overlay, active swap and successful
+package recovery.
 
-Sysupgrade with a genuinely active external overlay
-has not been hardware-qualified.
+These results apply to the tested upgrade scenario.
+Recovery from every possible storage or configuration
+failure is not guaranteed.
 
-Do not perform an upgrade with active Extroot until
-the corresponding hardware qualification is completed.
+RC03 automatically confirms a healthy firmware boot.
+No manual boot confirmation command is required.
 
 Never use force to bypass unresolved boot or storage
 safety failures.
 
-RC02 automatically confirms a healthy trial boot.
-No manual boot confirmation command is required.
+See KNOWN-ISSUES.md and RECOVERY.md for limitations.

@@ -1,9 +1,9 @@
-# XIAOMI BE10000 RC02 — Building from source
+# XIAOMI BE10000 RC03 — Building from source
 
 > [!IMPORTANT]
-> For the corrected r0-d3199913 firmware, use the
+> For the corrected r0-bb295718 firmware, use the
 > config.buildinfo and feeds.buildinfo files distributed
-> with release v0.1.0-rc2.1 together with the exact source
+> with release v0.1.0-rc3 together with the exact source
 > commit documented in PUBLIC-SOURCE-IDENTITY.md.
 
 
@@ -29,7 +29,7 @@ Use the source revision documented in SOURCE-PROVENANCE.md.
 The target is qualcommbe/ipq95xx and the device profile
 is xiaomi_be10000.
 
-The RC02 build configuration and pinned feed revisions
+The RC03 build configuration and pinned feed revisions
 must be used to reproduce the package selection.
 
 ## Build preparation
@@ -38,9 +38,9 @@ must be used to reproduce the package selection.
 2. Install the standard OpenWrt build dependencies.
 3. Review feeds.conf.default.
 4. Obtain and check out the feed revisions recorded
-   in configs/feeds-rc02.lock.
+   in configs/rc03.feeds.buildinfo.
 5. Install the required feed packages.
-6. Apply the published RC02 build configuration.
+6. Apply the published RC03 build configuration.
 7. Run make defconfig and review the resulting selection.
 8. Download the required sources.
 9. Build using the standard OpenWrt build procedure.
@@ -65,8 +65,8 @@ The output directory is bin/targets/qualcommbe/ipq95xx.
 Do not install an independently built image without
 appropriate image and hardware qualification.
 
-The published RC02 installation kit contains verified
-installation tools and the qualified factory image.
+The published RC03 installation kit contains verified
+installation tools and the release factory image.
 
 A newly built firmware image must not be substituted
 into that kit without regenerating and validating
@@ -77,13 +77,13 @@ been demonstrated.
 
 ## Qualified configuration
 
-The complete RC02 build configuration is available at:
+The complete RC03 build configuration is available at:
 
-[be10000-rc02.config](../configs/be10000-rc02.config)
+[rc03.config](../configs/rc03.config)
 
 Its SHA256 is:
 
-    676628ebb9e85bc73d8edc294ae64109b388ccf40356c142bedafa218715418d
+    e845d5e0d8975ef5817f4c4267e4516582d4c4794d32c4d16cafd54326e98507
 
 Copy this file to .config in the build tree before
 running make defconfig.
@@ -98,7 +98,7 @@ running make defconfig.
 | telephony | https://git.openwrt.org/feed/telephony.git |
 | video | https://github.com/openwrt/video.git |
 
-Use the exact revisions recorded in configs/feeds-rc02.lock.
+Use the exact revisions recorded in configs/rc03.feeds.buildinfo.
 
-The five feed repositories had no tracked local
-modifications at the publication inventory checkpoint.
+Use the recorded feed revisions rather than the
+latest moving feed branches.
