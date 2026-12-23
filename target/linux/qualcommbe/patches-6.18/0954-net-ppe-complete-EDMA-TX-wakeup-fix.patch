@@ -1,0 +1,31 @@
+Subject: [PATCH] net: ppe: complete EDMA TX wakeup and producer synchronization
+
+Partial backport of vikingyfy/immortalwrt patch 0703.
+Source-Commit: 4b2c5b887a231a0ab2f3f26970343cab1b0c2c30
+Original authors: ViKing and Manas Maheshwari.
+
+Keep the existing BE10000 descriptor availability checks and
+queue stop implementation. Import the remaining TX completion
+and producer index changes.
+
+--- a/drivers/net/ethernet/qualcomm/ppe/edma_tx.c
++++ b/drivers/net/ethernet/qualcomm/ppe/edma_tx.c
+@@ -295,8 +295,7 @@
+ 					   edma_tx_avail_desc(txdesc_ring),
+ 					   EDMA_TX_TSO_SEG_MAX,
+ 					   edma_ctx->tx_requeue_stop ||
+-					   !netif_running(txcmpl_ring->napi.dev) ||
+-					   !netif_carrier_ok(txcmpl_ring->napi.dev));
++					   !netif_running(txcmpl_ring->napi.dev));
+ 	}
+ 
+ 	return count;
+@@ -844,7 +843,7 @@
+ 	txdesc_ring->maps[(hw_next_to_use - 1) & EDMA_TX_RING_SIZE_MASK].skb = skb;
+ 
+ 	/* Update producer index. */
+-	txdesc_ring->prod_idx = hw_next_to_use & EDMA_TXDESC_PROD_IDX_MASK;
++	WRITE_ONCE(txdesc_ring->prod_idx, hw_next_to_use & EDMA_TXDESC_PROD_IDX_MASK);
+ 	txdesc_ring->avail_desc -= num_desc_filled;
+ 
+ 	netdev_dbg(netdev, "%s: skb:%pK tx_ring:%u proto:0x%x skb->len:%d\n port:%u prod_idx:%u ip_summed:0x%x\n",

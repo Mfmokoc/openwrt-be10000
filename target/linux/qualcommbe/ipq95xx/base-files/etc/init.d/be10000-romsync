@@ -147,7 +147,13 @@ start() {
     fi
 
     [ -s "$MARKER" ] || return 0
-    [ ! -e "$DONE" ] || return 0
+    if [ -e "$DONE" ]; then
+        (
+            . /rom/lib/functions/be10000-overlay-retention.sh &&
+                be10000_cleanup_overlay_backups
+        ) </dev/null >/dev/null 2>&1 &
+        return 0
+    fi
 
     awk '$2=="/overlay" && $3=="ext4" {ok=1}
          END {exit !ok}' /proc/mounts || return 0

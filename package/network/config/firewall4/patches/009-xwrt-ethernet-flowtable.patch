@@ -1,0 +1,57 @@
+Source: XWRT 26.12.20_XR10000
+Revision: 2e42fc0fd2
+Package: firewall4 2026.11.08~3722eadc-r3
+
+--- a/root/usr/share/firewall4/main.uc
++++ b/root/usr/share/firewall4/main.uc
+@@ -144,7 +144,7 @@
+ 
+ case "check-offload":
+ 	fw4.load(false);
+-	exit(fw4.missing_wireless_flowtable_devices() ? 0 : 3);
++	exit(fw4.flowtable_devices_changed() ? 0 : 3);
+ 
+ case "reload-sets":
+ 	return reload_sets();
+--- a/root/usr/share/ucode/fw4.uc
++++ b/root/usr/share/ucode/fw4.uc
+@@ -440,7 +440,7 @@
+ 
+ const IFNAMSIZ = 16;
+ const wds_port_re = /^(.+)\.sta[0-9]+$/;
+-const wireless_uevent_re = /^DEVTYPE=wlan$/;
++const wireless_uevent_re = /(^|\n)DEVTYPE=wlan(\n|$)/;
+ 
+ function device_is_wireless(devname) {
+ 	let uevent = fs.readfile(`/sys/class/net/${devname}/uevent`);
+@@ -604,20 +604,21 @@
+ 		return devices;
+ 	},
+ 
+-	missing_wireless_flowtable_devices: function() {
+-		let devices = this.resolve_offload_devices(false);
+-		if (!length(devices))
+-			return false;
++	flowtable_devices_changed: function() {
++		let desired = this.resolve_offload_devices(false);
+ 
+ 		for (let item in nft_json_command("list", "flowtables")) {
+ 			let ft = item.flowtable;
+-			if (ft?.family == "inet" && ft.table == "fw4" && ft.name == "ft")
+-				return length(filter(devices, name =>
+-					!(name in to_array(ft.dev)) &&
+-					fs.access(`/sys/class/net/${replace(name, /\.sta\*$/, "")}/phy80211`))) > 0;
++			if (ft?.family != "inet" || ft.table != "fw4" || ft.name != "ft")
++				continue;
++
++			let current = uniq(to_array(ft.dev));
++			return length(current) != length(desired) ||
++				length(filter(desired, name => !(name in current))) > 0;
+ 		}
+ 
+-		return false;
++		// A running firewall may have started before any LAN device existed.
++		return length(desired) > 0;
+ 	},
+ 
+ 	check_set_types: function() {
